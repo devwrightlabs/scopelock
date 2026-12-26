@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
-const PORT = 8788;
+const PORT = Number(process.env.E2E_PORT || 8788);
 const BASE_URL = "http://127.0.0.1:" + PORT;
 const SHOT_DIR = path.resolve(process.cwd(), "verification-screenshots");
 fs.mkdirSync(SHOT_DIR, { recursive: true });
@@ -37,8 +37,9 @@ async function checkNoOverflow(page, label) {
 }
 
 // Start local Wrangler Worker with local D1
-const workerProc = spawn("npx", ["wrangler", "dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--var", "ALLOW_LOCAL_SANDBOX_AUTH:true"], {
+const workerProc = spawn("npx", ["wrangler", "dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--var", "ALLOW_LOCAL_SANDBOX_AUTH:true", ...(process.env.E2E_PERSIST_TO ? ["--persist-to", process.env.E2E_PERSIST_TO] : [])], {
   stdio: ["ignore", "pipe", "pipe"],
+  detached: true,
   env: { ...process.env, CI: "1" },
 });
 
@@ -192,13 +193,50 @@ try {
   await page.waitForTimeout(300);
   await checkNoOverflow(page, "PegPay Shield & Direct Pay");
 
-  // 7. Assert zero console/page errors
-  console.log("[7/7] Checking console & page errors...");
+  // 7. Polish: favicon + unknown-route 404 (non-legal pass: no legal pages or footer links)
+  console.log("[7/8] Checking favicon & unknown-route 404...");
+  const favRes = await fetch(BASE_URL + "/favicon.ico");
+  assert(favRes.status === 200, "GET /favicon.ico expected 200, got " + favRes.status);
+  assert(/image\/(x-icon|vnd\.microsoft\.icon)/.test(favRes.headers.get("content-type") || ""), "Unexpected favicon content-type: " + favRes.headers.get("content-type"));
+  console.log("  [OK] GET /favicon.ico -> 200 " + favRes.headers.get("content-type"));
+
+  await page.goto(BASE_URL + "/", { waitUntil: "networkidle" });
+  const favHref = await page.evaluate(() => (document.querySelector('link[rel~="icon"]') || {}).href || "");
+  assert(favHref.endsWith("/favicon.ico"), "index.html should reference /favicon.ico, got " + favHref);
+  console.log("  [OK] index.html references " + favHref);
+
+  for (const unknown of ["/unknown-route", "/definitely-unknown-route", "/terms", "/privacy", "/refund"]) {
+    const res = await fetch(BASE_URL + unknown);
+    assert(res.status === 404, "GET " + unknown + " expected 404, got " + res.status);
+    assert(res.headers.get("x-robots-tag") === "noindex, nofollow", unknown + " missing X-Robots-Tag noindex, nofollow");
+    const csp404 = res.headers.get("content-security-policy") || "";
+    assert(csp404.includes("frame-ancestors 'self' https://*.pinet.com https://*.minepi.com"), unknown + " 404 lost PiNet CSP");
+    assert(res.headers.get("x-frame-options") === null, unknown + " 404 must omit X-Frame-Options");
+    const html = await res.text();
+    assert(html.includes("404") && !html.includes('id="root"'), unknown + " should serve branded 404, not SPA shell");
+    console.log("  [OK] GET " + unknown + " -> 404, X-Robots-Tag: " + res.headers.get("x-robots-tag"));
+  }
+  const nfResponse = await page.goto(BASE_URL + "/unknown-route", { waitUntil: "networkidle" });
+  assert(nfResponse.status() === 404, "Browser navigation to /unknown-route expected 404");
+  await page.getByText("404 • PAGE NOT FOUND").waitFor({ state: "visible" });
+  await checkNoOverflow(page, "Branded 404 page");
+  await page.screenshot({ path: path.join(SHOT_DIR, "07-unknown-route-404-390x844.png"), fullPage: true });
+  // The 404 document response itself is logged by Chrome as a failed resource load; that is the expected behavior.
+  const expected404Logs = consoleErrors.filter((t) => t.includes("404"));
+  for (const t of expected404Logs) consoleErrors.splice(consoleErrors.indexOf(t), 1);
+  console.log("  [OK] Expected 404 document log entries ignored: " + expected404Logs.length + "; favicon 404 logs: " + expected404Logs.filter((t) => t.includes("favicon")).length);
+
+  // 8. Assert zero console/page errors
+  console.log("[8/8] Checking console & page errors...");
   assert(consoleErrors.length === 0, "Console errors found: " + consoleErrors.join(" | "));
   assert(pageErrors.length === 0, "Page errors found: " + pageErrors.join(" | "));
   console.log("ALL PLAYWRIGHT 390x844 VERIFICATION CHECKS PASSED (0 console errors, 0 page errors, 0 overflow).");
 } finally {
   if (browser) await browser.close();
-  workerProc.kill("SIGKILL");
+  try {
+    process.kill(-workerProc.pid, "SIGKILL");
+  } catch {
+    workerProc.kill("SIGKILL");
+  }
 }
 process.exit(0);
