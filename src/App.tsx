@@ -1,0 +1,427 @@
+import { useCallback, useEffect, useState } from "react";
+import type { Job, JobBundle, JobCategory, JobDomain, User } from "../shared/types.ts";
+import { DEFAULT_PI_USD_RATE } from "../shared/pegpay.ts";
+import { detectScopeDrift } from "../shared/driftDetector.ts";
+import { api } from "./lib/api.ts";
+import { authenticateWithPiSdk, initPiSdk, isPiBrowserEnvironment } from "./lib/pi.ts";
+import { ScopeLockLogo } from "./components/Logo.tsx";
+import { Homepage } from "./components/Homepage.tsx";
+import { JobList } from "./components/JobList.tsx";
+import { QuoteXRay } from "./components/QuoteXRay.tsx";
+import { ScopeKit } from "./components/ScopeKit.tsx";
+import { ChangeOrderShield } from "./components/ChangeOrderShield.tsx";
+import { ProgressPunch } from "./components/ProgressPunch.tsx";
+import { PegPayPanel } from "./components/PegPayPanel.tsx";
+import { ContractorPortal } from "./components/ContractorPortal.tsx";
+import { ErrorBanner, LoadingSkeleton } from "./components/UiStates.tsx";
+
+type JobTab = "xray" | "scope" | "shield" | "progress" | "pegpay";
+
+function parseContractorTokenFromUrl(): string | null {
+  const m = window.location.pathname.match(/^\/c\/([a-f0-9]{16,96})$/i);
+  return m ? m[1] : null;
+}
+
+export function App() {
+  const [contractorToken, setContractorToken] = useState<string | null>(() => parseContractorTokenFromUrl());
+  const [bootLoading, setBootLoading] = useState(true);
+  const [user, setUser] = useState<User | null>(null);
+  const [localSandboxAuth, setLocalSandboxAuth] = useState(false);
+  const [piUsdRate, setPiUsdRate] = useState(DEFAULT_PI_USD_RATE);
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsError, setJobsError] = useState<string | null>(null);
+
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [bundle, setBundle] = useState<JobBundle | null>(null);
+  const [bundleLoading, setBundleLoading] = useState(false);
+  const [bundleError, setBundleError] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<JobTab>("xray");
+  const [latestShareUrl, setLatestShareUrl] = useState<string | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  const notify = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((cur) => (cur === msg ? null : cur));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setContractorToken(parseContractorTokenFromUrl());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  const refreshJobs = useCallback(async () => {
+    setJobsLoading(true);
+    setJobsError(null);
+    try {
+      const res = await api.listJobs();
+      setJobs(res.jobs);
+    } catch (e) {
+      setJobsError((e as Error).message);
+    } finally {
+      setJobsLoading(false);
+    }
+  }, []);
+
+  const refreshBundle = useCallback(async (jobId: string) => {
+    setBundleLoading(true);
+    setBundleError(null);
+    try {
+      const b = await api.getJobBundle(jobId);
+      setBundle(b);
+    } catch (e) {
+      setBundleError((e as Error).message);
+    } finally {
+      setBundleLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    initPiSdk();
+    (async () => {
+      try {
+        const [health, me, pp] = await Promise.all([
+          api.health().catch(() => ({ ok: true, app: "ScopeLock", mode: "sandbox", localSandboxAuth: false })),
+          api.me().catch(() => ({ user: null })),
+          api.getPegPayQuote().catch(() => null),
+        ]);
+        setLocalSandboxAuth(Boolean(health.localSandboxAuth));
+        if (pp?.piUsdRate) setPiUsdRate(pp.piUsdRate);
+        if (me.user) {
+          setUser(me.user);
+        }
+      } finally {
+        setBootLoading(false);
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (user && !contractorToken) {
+      refreshJobs();
+    }
+  }, [user, contractorToken, refreshJobs]);
+
+  useEffect(() => {
+    if (activeJobId && user && !contractorToken) {
+      refreshBundle(activeJobId);
+    }
+  }, [activeJobId, user, contractorToken, refreshBundle]);
+
+  const handleSignInWithPi = async () => {
+    setSigningIn(true);
+    setAuthError(null);
+    try {
+      if (isPiBrowserEnvironment()) {
+        const accessToken = await authenticateWithPiSdk();
+        const u = await api.signInWithPi(accessToken);
+        setUser(u);
+      } else if (localSandboxAuth) {
+        const u = await api.signInSandboxDemo("pioneer_homeowner");
+        setUser(u);
+      } else {
+        throw new Error("Open ScopeLock inside Pi Browser to sign in with Pi.");
+      }
+    } catch (e) {
+      setAuthError((e as Error).message);
+    } finally {
+      setSigningIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    await api.logout().catch(() => {});
+    setUser(null);
+    setActiveJobId(null);
+    setBundle(null);
+    setJobs([]);
+  };
+
+  const openSharePath = (sharePath: string) => {
+    window.history.pushState({}, "", sharePath);
+    setContractorToken(parseContractorTokenFromUrl());
+  };
+
+  const backFromContractorPortal = () => {
+    window.history.pushState({}, "", "/");
+    setContractorToken(null);
+    if (activeJobId) {
+      refreshBundle(activeJobId);
+    }
+  };
+
+  // Zero-login Contractor Portal View
+  if (contractorToken) {
+    return <ContractorPortal token={contractorToken} onBackToApp={backFromContractorPortal} />;
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand-row">
+          <ScopeLockLogo size={30} />
+          <div>
+            <span className="brand-title">ScopeLock</span>
+            <span className="brand-sub">{user ? "@" + user.username : "Home & Auto Job Shield"}</span>
+          </div>
+        </div>
+        {user && (
+          <div className="row" style={{ gap: 6 }}>
+            {activeJobId && (
+              <button
+                type="button"
+                className="btn btn-ghost"
+                onClick={() => {
+                  setActiveJobId(null);
+                  setBundle(null);
+                  setLatestShareUrl(null);
+                }}
+              >
+                All Jobs
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost" onClick={handleLogout}>
+              Sign Out
+            </button>
+          </div>
+        )}
+      </header>
+
+      {bootLoading ? (
+        <div className="main-pad">
+          <LoadingSkeleton lines={4} />
+        </div>
+      ) : !user ? (
+        <Homepage
+          signingIn={signingIn}
+          authError={authError}
+          localSandboxAuth={localSandboxAuth}
+          onSignInWithPi={handleSignInWithPi}
+          onRetryClearError={() => setAuthError(null)}
+        />
+      ) : !activeJobId ? (
+        <JobList
+          jobs={jobs}
+          loading={jobsLoading}
+          error={jobsError}
+          onRetry={refreshJobs}
+          onSelectJob={(id) => {
+            setActiveJobId(id);
+            setActiveTab("xray");
+            setLatestShareUrl(null);
+          }}
+          onCreateJob={async (payload: {
+            title: string;
+            domain: JobDomain;
+            category: JobCategory;
+            propertyOrVehicle: string;
+          }) => {
+            const res = await api.createJob(payload);
+            setJobs((prev) => [res.job, ...prev]);
+            setActiveJobId(res.job.id);
+            setBundle(res.bundle);
+            setActiveTab("xray");
+            notify("Protected job created.");
+          }}
+        />
+      ) : (
+        <main className="main-pad">
+          {bundleError && <ErrorBanner message={bundleError} onRetry={() => refreshBundle(activeJobId)} />}
+          {bundleLoading && !bundle ? (
+            <LoadingSkeleton lines={5} />
+          ) : bundle ? (
+            <>
+              <div className="card stack" style={{ gap: 6, padding: "12px 14px" }}>
+                <div className="row-between">
+                  <h1 className="h2" style={{ margin: 0 }}>{bundle.job.title}</h1>
+                  <span className="badge badge-info">{bundle.job.status.replace("_", " ")}</span>
+                </div>
+                <div className="tiny">
+                  {bundle.job.domain.toUpperCase()} • {bundle.job.category.toUpperCase()}
+                  {bundle.job.propertyOrVehicle ? " • " + bundle.job.propertyOrVehicle : ""}
+                </div>
+              </div>
+
+              <nav className="tabbar" aria-label="Job sections">
+                {(
+                  [
+                    ["xray", "1. Quote X-Ray"],
+                    ["scope", "2. Scope & PDF"],
+                    ["shield", "3. Change Orders"],
+                    ["progress", "4. Photos & Punch"],
+                    ["pegpay", "5. Shield & Pay"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={"tab-btn" + (activeTab === id ? " active" : "")}
+                    onClick={() => setActiveTab(id)}
+                    data-testid={"tab-" + id}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </nav>
+
+              {(() => {
+                const winningQuote =
+                  bundle.quotes.find((q) => q.id === bundle.job.winningQuoteId) || bundle.quotes[0];
+                const driftAlerts = detectScopeDrift(
+                  bundle.job,
+                  winningQuote,
+                  bundle.changeOrders,
+                  bundle.punchItems
+                );
+
+                if (activeTab === "xray") {
+                  return (
+                    <QuoteXRay
+                      job={bundle.job}
+                      quotes={bundle.quotes}
+                      onAddQuote={async (p) => {
+                        await api.addQuote(bundle.job.id, p);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onSelectWinner={async (qid) => {
+                        await api.updateJob(bundle.job.id, { winningQuoteId: qid });
+                        await refreshBundle(bundle.job.id);
+                        notify("Winning bid selected.");
+                      }}
+                      onDeleteQuote={async (qid) => {
+                        await api.deleteQuote(bundle.job.id, qid);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onGoToScope={() => setActiveTab("scope")}
+                    />
+                  );
+                }
+
+                if (activeTab === "scope") {
+                  return (
+                    <ScopeKit
+                      job={bundle.job}
+                      quotes={bundle.quotes}
+                      scopeVersions={bundle.scopeVersions}
+                      ownerUsername={user.username}
+                      onUpdateQuote={async (qid, patch) => {
+                        await api.updateQuote(bundle.job.id, qid, patch);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onUpdateScope={async (scope) => {
+                        await api.updateScope(bundle.job.id, scope);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onSignScope={async (role, signerName) => {
+                        await api.signScope(bundle.job.id, role, signerName);
+                        await refreshBundle(bundle.job.id);
+                        notify(role === "owner" ? "Owner signature recorded." : "Contractor signature recorded.");
+                      }}
+                      onNotify={notify}
+                    />
+                  );
+                }
+
+                if (activeTab === "shield") {
+                  return (
+                    <ChangeOrderShield
+                      job={bundle.job}
+                      winningQuote={winningQuote}
+                      links={bundle.contractorLinks}
+                      changeOrders={bundle.changeOrders}
+                      driftAlerts={driftAlerts}
+                      latestShareUrl={latestShareUrl}
+                      onCreateLink={async (lbl) => {
+                        const res = await api.createContractorLink(bundle.job.id, lbl);
+                        setLatestShareUrl(res.sharePath);
+                        await refreshBundle(bundle.job.id);
+                        notify("Zero-login contractor link created.");
+                      }}
+                      onRevokeLink={async (linkId) => {
+                        await api.revokeContractorLink(bundle.job.id, linkId);
+                        setLatestShareUrl(null);
+                        await refreshBundle(bundle.job.id);
+                        notify("Contractor link revoked.");
+                      }}
+                      onCreateChangeOrder={async (p) => {
+                        await api.createChangeOrder(bundle.job.id, p);
+                        await refreshBundle(bundle.job.id);
+                        notify("Change order logged.");
+                      }}
+                      onDecideChangeOrder={async (coId, decision, note) => {
+                        await api.decideChangeOrder(bundle.job.id, coId, decision, note);
+                        await refreshBundle(bundle.job.id);
+                        notify("Change order " + decision + ".");
+                      }}
+                      onOpenSharePath={openSharePath}
+                      onNotify={notify}
+                    />
+                  );
+                }
+
+                if (activeTab === "progress") {
+                  return (
+                    <ProgressPunch
+                      bundle={bundle}
+                      onAddPhoto={async (p) => {
+                        await api.addPhoto(bundle.job.id, p);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onAddPunchItem={async (p) => {
+                        await api.addPunchItem(bundle.job.id, p);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onSignOffPunch={async (itemId, p) => {
+                        await api.signOffPunchItem(bundle.job.id, itemId, p);
+                        await refreshBundle(bundle.job.id);
+                      }}
+                      onNotify={notify}
+                    />
+                  );
+                }
+
+                return (
+                  <PegPayPanel
+                    user={user}
+                    job={bundle.job}
+                    winningQuote={winningQuote}
+                    milestones={bundle.milestones}
+                    piUsdRate={piUsdRate}
+                    onUnlockOffer={async (offerId) => {
+                      const res = await api.unlockPegPayOffer(offerId, bundle.job.id);
+                      setUser(res.user);
+                      await refreshBundle(bundle.job.id);
+                      notify("Unlocked via PegPay (" + res.piAmount.toFixed(2) + " π)!");
+                    }}
+                    onAddMilestone={async (p) => {
+                      await api.addMilestone(bundle.job.id, p);
+                      await refreshBundle(bundle.job.id);
+                    }}
+                    onConfirmMilestone={async (msId, txid) => {
+                      await api.confirmMilestonePaid(bundle.job.id, msId, txid);
+                      await refreshBundle(bundle.job.id);
+                      notify("Direct payment receipt logged.");
+                    }}
+                    onNotify={notify}
+                  />
+                );
+              })()}
+            </>
+          ) : null}
+        </main>
+      )}
+
+      {toast && (
+        <div className="toast" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

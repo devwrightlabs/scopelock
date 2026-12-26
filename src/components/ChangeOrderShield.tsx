@@ -1,0 +1,309 @@
+import { useState } from "react";
+import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote } from "../../shared/types.ts";
+import { computeLockedTotal } from "../../shared/driftDetector.ts";
+import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
+
+interface ChangeOrderShieldProps {
+  job: Job;
+  winningQuote?: Quote;
+  links: ContractorLink[];
+  changeOrders: ChangeOrder[];
+  driftAlerts: DriftAlert[];
+  latestShareUrl: string | null;
+  onCreateLink: (label: string) => Promise<void>;
+  onRevokeLink: (linkId: string) => Promise<void>;
+  onCreateChangeOrder: (payload: {
+    description: string;
+    reason: string;
+    priceDelta: number;
+    timelineDelta: string;
+    photoDataUrl?: string | null;
+  }) => Promise<void>;
+  onDecideChangeOrder: (coId: string, decision: "approved" | "declined", note: string) => Promise<void>;
+  onOpenSharePath: (path: string) => void;
+  onNotify: (msg: string) => void;
+}
+
+export function ChangeOrderShield({
+  job,
+  winningQuote,
+  links,
+  changeOrders,
+  driftAlerts,
+  latestShareUrl,
+  onCreateLink,
+  onRevokeLink,
+  onCreateChangeOrder,
+  onDecideChangeOrder,
+  onOpenSharePath,
+  onNotify,
+}: ChangeOrderShieldProps) {
+  const totals = computeLockedTotal(winningQuote, changeOrders);
+  const [linkLabel, setLinkLabel] = useState(winningQuote?.contractorName || "Contractor");
+  const [showDraft, setShowDraft] = useState(false);
+  const [desc, setDesc] = useState("");
+  const [reason, setReason] = useState("");
+  const [delta, setDelta] = useState("");
+  const [timeDelta, setTimeDelta] = useState("+1 day");
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const handleCopyUrl = async (fullUrl: string) => {
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      onNotify("Zero-login contractor link copied!");
+    } catch {
+      onNotify("Share link ready: " + fullUrl);
+    }
+  };
+
+  const handleSubmitDraft = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!desc.trim()) return;
+    setBusy(true);
+    try {
+      await onCreateChangeOrder({
+        description: desc.trim(),
+        reason: reason.trim(),
+        priceDelta: Number(delta) || 0,
+        timelineDelta: timeDelta.trim(),
+        photoDataUrl: photoUrl,
+      });
+      setDesc("");
+      setReason("");
+      setDelta("");
+      setPhotoUrl(null);
+      setShowDraft(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    setPhotoUrl(await readFileAsDataUrl(f));
+  };
+
+  return (
+    <div className="stack">
+      {/* Locked Total Summary */}
+      <div className="card-dark stack" style={{ gap: 8 }}>
+        <div className="row-between">
+          <span style={{ fontSize: 12, color: "#94a3b8", textTransform: "uppercase", fontWeight: 700 }}>
+            Locked Project Total
+          </span>
+          <span className="badge badge-ok">Scope v{job.scopeVersion}</span>
+        </div>
+        <div style={{ fontSize: 28, fontWeight: 800 }} data-testid="locked-project-total">
+          {"$" + totals.lockedTotal.toFixed(2)}
+        </div>
+        <div className="row" style={{ gap: 12, fontSize: 12.5, color: "#cbd5e1" }}>
+          <span>Base: {"$" + totals.baseTotal.toFixed(0)}</span>
+          <span>Approved COs: {(totals.approvedDelta >= 0 ? "+" : "") + "$" + totals.approvedDelta.toFixed(0)}</span>
+          {totals.pendingDelta !== 0 && (
+            <span style={{ color: "#fbbf24" }}>
+              Pending: {(totals.pendingDelta >= 0 ? "+" : "") + "$" + totals.pendingDelta.toFixed(0)}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Proactive Scope-Drift Alerts */}
+      {driftAlerts.length > 0 && (
+        <div className="stack" data-testid="drift-alerts-list">
+          {driftAlerts.map((a) => (
+            <div
+              key={a.id}
+              className={"alert " + (a.severity === "high" ? "alert-high" : a.severity === "medium" ? "alert-medium" : "alert-info")}
+            >
+              <strong>{a.title}</strong>
+              <span style={{ fontSize: 13 }}>{a.message}</span>
+              {a.actionType === "draft_co" && (
+                <div>
+                  <button type="button" className="btn btn-primary" onClick={() => setShowDraft(true)}>
+                    {a.actionLabel || "Send Change Order"}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Zero-Login Shareable Contractor Link */}
+      <div className="card stack">
+        <div className="h2" style={{ margin: 0 }}>Zero-Login Contractor Link</div>
+        <div className="tiny">
+          Send this hashed, revocable link to your contractor. Zero login required for them to propose a 15-second photo Change Order or co-sign Scope.
+        </div>
+        <div className="row">
+          <input
+            className="input"
+            style={{ flex: 1 }}
+            value={linkLabel}
+            onChange={(e) => setLinkLabel(e.target.value)}
+            placeholder="Contractor name"
+          />
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => onCreateLink(linkLabel)}
+            data-testid="create-contractor-link-btn"
+          >
+            Generate Link
+          </button>
+        </div>
+
+        {latestShareUrl && (
+          <div className="alert alert-ok" data-testid="active-contractor-share-box">
+            <strong>Active Contractor Link Ready:</strong>
+            <span className="mono">{window.location.origin + latestShareUrl}</span>
+            <div className="row">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => handleCopyUrl(window.location.origin + latestShareUrl)}
+              >
+                Copy Link
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onOpenSharePath(latestShareUrl)}
+                data-testid="open-contractor-portal-btn"
+              >
+                Open Contractor View
+              </button>
+            </div>
+          </div>
+        )}
+
+        {links.length > 0 && (
+          <div className="stack" style={{ gap: 6 }}>
+            {links.map((l) => (
+              <div key={l.id} className="row-between" style={{ padding: "6px 0", borderTop: "1px solid #e2e8f0" }}>
+                <div>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>
+                    {l.contractorLabel} <span className="mono">({l.tokenPreview})</span>
+                  </div>
+                  <div className="tiny">
+                    {l.revoked ? "Revoked" : "Active • " + l.views + " view" + (l.views === 1 ? "" : "s")}
+                  </div>
+                </div>
+                {!l.revoked && (
+                  <button type="button" className="btn btn-secondary" onClick={() => onRevokeLink(l.id)}>
+                    Revoke
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Change Orders List & Owner Approve/Decline */}
+      <div className="card stack">
+        <div className="row-between">
+          <div className="h2" style={{ margin: 0 }}>Change-Order Shield ({changeOrders.length})</div>
+          <button type="button" className="btn btn-secondary" onClick={() => setShowDraft((v) => !v)}>
+            {showDraft ? "Close" : "+ Log Extra"}
+          </button>
+        </div>
+
+        {showDraft && (
+          <form className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10 }} onSubmit={handleSubmitDraft}>
+            <div className="field">
+              <label htmlFor="co-desc">Extra Work Description</label>
+              <input id="co-desc" className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g., Replace corroded shutoff manifold" />
+            </div>
+            <div className="field">
+              <label htmlFor="co-reason">Reason</label>
+              <input id="co-reason" className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g., Discovered leak behind wall" />
+            </div>
+            <div className="grid-2">
+              <div className="field">
+                <label htmlFor="co-price">Price Delta ($)</label>
+                <input id="co-price" className="input" type="number" step="0.01" value={delta} onChange={(e) => setDelta(e.target.value)} placeholder="185" />
+              </div>
+              <div className="field">
+                <label htmlFor="co-time">Timeline Impact</label>
+                <input id="co-time" className="input" value={timeDelta} onChange={(e) => setTimeDelta(e.target.value)} />
+              </div>
+            </div>
+            <div className="row">
+              <input type="file" accept="image/*" className="input" style={{ flex: 1 }} onChange={handlePhotoFile} />
+              <button type="button" className="btn btn-secondary" onClick={() => setPhotoUrl(createSamplePhotoDataUrl("CO Photo Proof", "#d97706"))}>
+                Quick Proof
+              </button>
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={busy}>
+              Save Change Order
+            </button>
+          </form>
+        )}
+
+        {changeOrders.length === 0 ? (
+          <div className="muted">
+            No mid-job extras yet. Share the zero-login link above so any unexpected work gets photographed and priced before it starts.
+          </div>
+        ) : (
+          changeOrders.map((co) => (
+            <div
+              key={co.id}
+              className="stack"
+              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 12 }}
+              data-testid={"co-card-" + co.coNumber}
+            >
+              <div className="row-between">
+                <strong>
+                  {co.coNumber} • {(co.priceDelta >= 0 ? "+" : "") + "$" + co.priceDelta.toFixed(2)}
+                </strong>
+                <span
+                  className={
+                    "badge " +
+                    (co.status === "approved" ? "badge-ok" : co.status === "declined" ? "badge-high" : "badge-medium")
+                  }
+                >
+                  {co.status.toUpperCase()}
+                </span>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{co.description}</div>
+              {co.reason && <div className="muted">Reason: {co.reason}</div>}
+              <div className="tiny">
+                Proposed by {co.proposerName || co.proposedBy} • {co.timelineDelta || "No delay"} • {new Date(co.createdAt).toLocaleString()}
+              </div>
+              {co.photoDataUrl && <img src={co.photoDataUrl} alt={co.coNumber + " proof"} className="photo-thumb" />}
+              {co.photoHash && <div className="mono tiny">Photo SHA-256: {co.photoHash.slice(0, 24)}...</div>}
+
+              {co.status === "pending" ? (
+                <div className="grid-2" style={{ marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    onClick={() => onDecideChangeOrder(co.id, "approved", "Approved before extra work started")}
+                    data-testid={"approve-co-" + co.coNumber}
+                  >
+                    Approve Extra
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={() => onDecideChangeOrder(co.id, "declined", "Declined — stay within original scope")}
+                    data-testid={"decline-co-" + co.coNumber}
+                  >
+                    Decline
+                  </button>
+                </div>
+              ) : (
+                <div className="tiny">
+                  Decided {co.decidedAt ? new Date(co.decidedAt).toLocaleString() : ""} {co.decisionNote ? "• " + co.decisionNote : ""}
+                </div>
+              )}
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,25 @@
+name = "scopelock"
+main = "worker/index.ts"
+compatibility_date = "2025-04-01"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "scopelock-db"
+database_id = "local-scopelock-db"
+migrations_dir = "migrations"
+
+[vars]
+PI_MODE = "sandbox"
+PI_PLATFORM_ME_URL = "https://api.minepi.com/v2/me"
+PEGPAY_PUBLISHABLE_KEY = "pk_test_scopelock_public"
+PEGPAY_PI_USD_RATE = "0.05711"
+ALLOW_LOCAL_SANDBOX_AUTH = "false"
+
+[[services]]
+binding = "PEGPAY"
+service = "pi-gateway"

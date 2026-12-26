@@ -1,0 +1,243 @@
+import { useState } from "react";
+import type { Job, Milestone, Quote, User } from "../../shared/types.ts";
+import {
+  DEFAULT_PI_USD_RATE,
+  PEGPAY_OFFERS,
+  buildDirectPaymentRequestCard,
+  formatPiOnly,
+} from "../../shared/pegpay.ts";
+import { buildQrCells } from "../lib/qr.ts";
+
+interface PegPayPanelProps {
+  user: User;
+  job: Job;
+  winningQuote?: Quote;
+  milestones: Milestone[];
+  piUsdRate: number;
+  onUnlockOffer: (offerId: "project_shield" | "pro_contractor") => Promise<void>;
+  onAddMilestone: (payload: { title: string; amountUsd: number; contractorPiUsername: string }) => Promise<void>;
+  onConfirmMilestone: (milestoneId: string, receiptTxid: string) => Promise<void>;
+  onNotify: (msg: string) => void;
+}
+
+function MiniQrSvg({ payload }: { payload: string }) {
+  const cells = buildQrCells(payload, 15);
+  return (
+    <svg width="88" height="88" viewBox="0 0 15 15" aria-label="Direct Pi payment QR">
+      <rect width="15" height="15" fill="#ffffff" />
+      {cells.map((row, r) =>
+        row.map((on, c) =>
+          on ? <rect key={r + "-" + c} x={c} y={r} width="1" height="1" fill="#0f172a" /> : null
+        )
+      )}
+    </svg>
+  );
+}
+
+export function PegPayPanel({
+  user,
+  job,
+  winningQuote,
+  milestones,
+  piUsdRate,
+  onUnlockOffer,
+  onAddMilestone,
+  onConfirmMilestone,
+  onNotify,
+}: PegPayPanelProps) {
+  const rate = piUsdRate > 0 ? piUsdRate : DEFAULT_PI_USD_RATE;
+  const [msTitle, setMsTitle] = useState("Final Walk-Through Release");
+  const [msAmount, setMsAmount] = useState(String(winningQuote?.totalAmount || 500));
+  const [msHandle, setMsHandle] = useState(winningQuote?.contractorPiUsername || "harborline_mech");
+  const [txInputs, setTxInputs] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+
+  const handleUnlock = async (offerId: "project_shield" | "pro_contractor") => {
+    setBusy(true);
+    try {
+      await onUnlockOffer(offerId);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCreateMilestone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!msTitle.trim() || !msHandle.trim()) return;
+    setBusy(true);
+    try {
+      await onAddMilestone({
+        title: msTitle.trim(),
+        amountUsd: Math.max(1, Number(msAmount) || 0),
+        contractorPiUsername: msHandle.trim(),
+      });
+      setMsTitle("");
+      onNotify("Zero-custody Direct Payment-Request Card created.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      {/* Platform Unlocks via Public PegPay SDK (Pi-Only Display) */}
+      <div className="card stack">
+        <div className="row-between">
+          <div>
+            <div className="h2" style={{ margin: 0 }}>ScopeLock Protection Tiers</div>
+            <div className="tiny">Non-custodial Pi checkout • Prices pegged live at checkout</div>
+          </div>
+          <span className="badge badge-ok">{job.shieldUnlocked || user.tier === "pro_contractor" ? "Shield Active" : "Free Tier"}</span>
+        </div>
+
+        <div className="stack">
+          {PEGPAY_OFFERS.map((offer) => {
+            const isUnlocked =
+              offer.id === "free" ||
+              (offer.id === "project_shield" && (job.shieldUnlocked || user.tier === "pro_contractor")) ||
+              (offer.id === "pro_contractor" && user.tier === "pro_contractor");
+
+            return (
+              <div
+                key={offer.id}
+                style={{
+                  border: offer.badge ? "2px solid #0f766e" : "1px solid #e2e8f0",
+                  borderRadius: 12,
+                  padding: 14,
+                }}
+                className="stack"
+                data-testid={"pegpay-offer-" + offer.id}
+              >
+                <div className="row-between">
+                  <div>
+                    <div className="h3" style={{ margin: 0 }}>{offer.name}</div>
+                    <div className="tiny">{offer.billingLabel}</div>
+                  </div>
+                  <div style={{ textAlign: "right" }}>
+                    <div style={{ fontSize: 18, fontWeight: 800, color: "#0f766e" }}>
+                      {formatPiOnly(offer.usdPrice, rate)}
+                    </div>
+                    {offer.badge && <span className="badge badge-ok">{offer.badge}</span>}
+                  </div>
+                </div>
+                <div className="muted">{offer.tagline}</div>
+                <ul style={{ margin: "2px 0", paddingLeft: 18, fontSize: 12.5, color: "#334155" }}>
+                  {offer.features.map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+                {offer.id !== "free" && (
+                  <button
+                    type="button"
+                    className={"btn " + (isUnlocked ? "btn-success" : "btn-primary") + " btn-full"}
+                    disabled={busy || isUnlocked}
+                    onClick={() => handleUnlock(offer.id as "project_shield" | "pro_contractor")}
+                    data-testid={"unlock-" + offer.id + "-btn"}
+                  >
+                    {isUnlocked ? "Unlocked" : "Unlock with Pi (" + formatPiOnly(offer.usdPrice, rate) + ")"}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+        <div className="pegpay-attr">Powered by PegPay</div>
+      </div>
+
+      {/* CRITICAL CUSTODY GUARDRAIL: Zero-Custody Direct Owner-to-Contractor Payment-Request Cards */}
+      <div className="card stack">
+        <div className="row-between">
+          <div>
+            <div className="h2" style={{ margin: 0 }}>Direct Milestone Payment Cards</div>
+            <div className="tiny">Zero custody • Paid straight to contractor&apos;s own Pi wallet</div>
+          </div>
+          <span className="badge badge-info">No Escrow</span>
+        </div>
+
+        <div className="alert alert-info" style={{ padding: "8px 10px", fontSize: 12.5 }}>
+          ScopeLock never holds funds or routes peer-to-peer money through a platform wallet. Send Pi directly to your contractor&apos;s handle and log the receipt below.
+        </div>
+
+        <form className="stack" onSubmit={handleCreateMilestone}>
+          <div className="field">
+            <label htmlFor="ms-title">Milestone / Change-Order Label</label>
+            <input id="ms-title" className="input" value={msTitle} onChange={(e) => setMsTitle(e.target.value)} placeholder="e.g., Completion Milestone" />
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="ms-amt">Agreed Value (USD ref)</label>
+              <input id="ms-amt" className="input" type="number" min="1" value={msAmount} onChange={(e) => setMsAmount(e.target.value)} />
+            </div>
+            <div className="field">
+              <label htmlFor="ms-handle">Contractor Pi Handle</label>
+              <input id="ms-handle" className="input" value={msHandle} onChange={(e) => setMsHandle(e.target.value)} placeholder="harborline_mech" />
+            </div>
+          </div>
+          <button type="submit" className="btn btn-secondary btn-full" disabled={busy} data-testid="create-milestone-btn">
+            Create Direct Payment-Request Card ({formatPiOnly(Number(msAmount) || 0, rate)})
+          </button>
+        </form>
+
+        {milestones.map((m) => {
+          const card = buildDirectPaymentRequestCard({
+            contractorPiUsername: m.contractorPiUsername,
+            amountUsd: m.amountUsd,
+            jobTitle: job.title,
+            milestoneTitle: m.title,
+            piUsdRate: rate,
+          });
+          return (
+            <div
+              key={m.id}
+              style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 12, background: "#f8fafc" }}
+              className="stack"
+              data-testid={"milestone-card-" + m.id}
+            >
+              <div className="row-between">
+                <strong>{m.title}</strong>
+                <span className={"badge " + (m.status === "confirmed_paid" ? "badge-ok" : "badge-medium")}>
+                  {m.status === "confirmed_paid" ? "Receipt Confirmed" : "Direct Pay Ready"}
+                </span>
+              </div>
+              <div className="row" style={{ alignItems: "center", gap: 12, flexWrap: "nowrap" }}>
+                <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 4, background: "#fff" }}>
+                  <MiniQrSvg payload={card.piPayUri} />
+                </div>
+                <div className="stack" style={{ gap: 4, flex: 1 }}>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: "#0f766e" }}>{card.piFormatted}</div>
+                  <div style={{ fontSize: 13 }}>Pay directly to: <strong>{card.contractorPiUsername}</strong></div>
+                  <div className="tiny">{card.memo}</div>
+                </div>
+              </div>
+              <div className="tiny">{card.custodyNotice}</div>
+
+              {m.status !== "confirmed_paid" ? (
+                <div className="row">
+                  <input
+                    className="input"
+                    style={{ flex: 1 }}
+                    placeholder="Optional Pi TxID / receipt note"
+                    value={txInputs[m.id] || ""}
+                    onChange={(e) => setTxInputs((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-success"
+                    onClick={() => onConfirmMilestone(m.id, txInputs[m.id] || "direct-pi-receipt")}
+                    data-testid="confirm-milestone-btn"
+                  >
+                    Mark Paid
+                  </button>
+                </div>
+              ) : (
+                <div className="tiny" style={{ color: "#047857" }}>
+                  Confirmed {m.confirmedAt ? new Date(m.confirmedAt).toLocaleString() : ""} • Receipt: {m.receiptTxid}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

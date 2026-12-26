@@ -1,0 +1,364 @@
+import { useState } from "react";
+import type { Job, Quote } from "../../shared/types.ts";
+import {
+  SAMPLE_QUOTES_BY_DOMAIN,
+  detectPartsMarkupOutliers,
+  parseQuoteText,
+} from "../../shared/quoteParser.ts";
+import { readFileAsDataUrl } from "../lib/hash.ts";
+import { EmptyState } from "./UiStates.tsx";
+
+interface QuoteXRayProps {
+  job: Job;
+  quotes: Quote[];
+  onAddQuote: (payload: {
+    contractorName: string;
+    contractorPhone: string;
+    contractorPiUsername: string;
+    rawText: string;
+    photoDataUrl?: string | null;
+    verifiedPro?: boolean;
+  }) => Promise<void>;
+  onSelectWinner: (quoteId: string) => Promise<void>;
+  onDeleteQuote: (quoteId: string) => Promise<void>;
+  onGoToScope: () => void;
+}
+
+export function QuoteXRay({
+  job,
+  quotes,
+  onAddQuote,
+  onSelectWinner,
+  onDeleteQuote,
+  onGoToScope,
+}: QuoteXRayProps) {
+  const [showAdd, setShowAdd] = useState(quotes.length === 0);
+  const [contractorName, setContractorName] = useState("");
+  const [contractorPhone, setContractorPhone] = useState("");
+  const [contractorPi, setContractorPi] = useState("");
+  const [rawText, setRawText] = useState("");
+  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const outliers = detectPartsMarkupOutliers(quotes);
+  const livePreview = rawText.trim() ? parseQuoteText(rawText, job.category) : null;
+
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await readFileAsDataUrl(file);
+      setPhotoDataUrl(dataUrl);
+    } catch {
+      setErr("Could not read quote photo.");
+    }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!contractorName.trim()) {
+      setErr("Enter the contractor or shop name.");
+      return;
+    }
+    if (!rawText.trim() && !photoDataUrl) {
+      setErr("Paste quote text, type line items, or attach a quote photo.");
+      return;
+    }
+    setSaving(true);
+    setErr(null);
+    try {
+      await onAddQuote({
+        contractorName: contractorName.trim(),
+        contractorPhone: contractorPhone.trim(),
+        contractorPiUsername: contractorPi.trim(),
+        rawText: rawText.trim(),
+        photoDataUrl,
+      });
+      setContractorName("");
+      setContractorPhone("");
+      setContractorPi("");
+      setRawText("");
+      setPhotoDataUrl(null);
+      setShowAdd(false);
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleLoadSamples = async () => {
+    setSaving(true);
+    setErr(null);
+    try {
+      const samples = SAMPLE_QUOTES_BY_DOMAIN[job.domain];
+      for (const s of samples) {
+        await onAddQuote(s);
+      }
+      setShowAdd(false);
+    } catch (e2) {
+      setErr((e2 as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="stack">
+      <div className="card stack">
+        <div className="row-between">
+          <div>
+            <div className="h2" style={{ margin: 0 }}>Multi-Quote X-Ray</div>
+            <div className="tiny">Compare 2-5 bids side by side • Auto-flags missing basics &amp; parts markups</div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setShowAdd((v) => !v)}
+            data-testid="toggle-add-quote-btn"
+          >
+            {showAdd ? "Hide Form" : "+ Add Quote"}
+          </button>
+        </div>
+
+        {quotes.length === 0 && (
+          <button
+            type="button"
+            className="btn btn-secondary btn-full"
+            onClick={handleLoadSamples}
+            disabled={saving}
+            data-testid="load-sample-quotes-btn"
+          >
+            {saving ? "Loading Sample Quotes..." : "Load 2 Realistic Sample Quotes to Compare"}
+          </button>
+        )}
+      </div>
+
+      {showAdd && (
+        <form className="card stack" onSubmit={handleSave} data-testid="add-quote-form">
+          <div className="h3">Paste, Type, or Snap a Quote</div>
+          <div className="field">
+            <label htmlFor="q-name">Contractor / Shop Name</label>
+            <input
+              id="q-name"
+              className="input"
+              placeholder="e.g., Harborline Mechanical"
+              value={contractorName}
+              onChange={(e) => setContractorName(e.target.value)}
+              data-testid="quote-contractor-input"
+            />
+          </div>
+          <div className="grid-2">
+            <div className="field">
+              <label htmlFor="q-phone">Phone (optional)</label>
+              <input
+                id="q-phone"
+                className="input"
+                placeholder="(555) 123-4567"
+                value={contractorPhone}
+                onChange={(e) => setContractorPhone(e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="q-pi">Pi Username (optional)</label>
+              <input
+                id="q-pi"
+                className="input"
+                placeholder="@shop_handle"
+                value={contractorPi}
+                onChange={(e) => setContractorPi(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="q-raw">Paste Quote Text / Line Items</label>
+            <textarea
+              id="q-raw"
+              className="textarea"
+              placeholder={"Water heater parts: $1,100\nInstallation labor: $650\nPermit: $140\nWarranty: 2-year labor\nTimeline: 1 day\nTotal: $1,890"}
+              value={rawText}
+              onChange={(e) => setRawText(e.target.value)}
+              data-testid="quote-raw-input"
+            />
+          </div>
+
+          <div className="field">
+            <label htmlFor="q-photo">Or Attach Quote Photo (optional)</label>
+            <input id="q-photo" type="file" accept="image/*" className="input" onChange={handlePhotoUpload} />
+          </div>
+
+          {livePreview && (
+            <div className="alert alert-info">
+              <strong>Live X-Ray Preview:</strong>
+              <span style={{ fontSize: 12.5 }}>
+                Parts: {"$" + livePreview.partsTotal.toFixed(0)} • Labor: {"$" + livePreview.laborTotal.toFixed(0)} • Total: {"$" + livePreview.totalAmount.toFixed(0)} • {livePreview.flags.length} flag{livePreview.flags.length === 1 ? "" : "s"} detected
+              </span>
+            </div>
+          )}
+
+          {err && <div className="alert alert-high">{err}</div>}
+
+          <button type="submit" className="btn btn-primary btn-full" disabled={saving} data-testid="save-quote-btn">
+            {saving ? "Analyzing Quote..." : "Run X-Ray & Save Quote"}
+          </button>
+        </form>
+      )}
+
+      {outliers.length > 0 && (
+        <div className="alert alert-high" data-testid="parts-markup-alert">
+          <strong>Parts Markup Outlier Detected</strong>
+          {outliers.map((o) => (
+            <div key={o.quoteId} style={{ fontSize: 13 }}>
+              {o.contractorName} quoted <strong>{"$" + o.partsTotal.toFixed(0)}</strong> for parts —{" "}
+              <strong>+{o.markupPercent}% (+{"$" + o.dollarDiff.toFixed(0)})</strong> above peer benchmark ({"$" + o.benchmarkParts.toFixed(0)}).
+            </div>
+          ))}
+        </div>
+      )}
+
+      {quotes.length === 0 ? (
+        <EmptyState
+          title="No quotes added yet"
+          description="Add 2 or more quotes (or load our sample quotes above) to see side-by-side Parts, Labor, Warranty, Timeline, and Missing-Basics flags."
+        />
+      ) : (
+        <>
+          <div className="card stack">
+            <div className="h3">Side-by-Side Comparison Matrix ({quotes.length} Bids)</div>
+            <div className="matrix-scroll">
+              <table className="matrix-table" data-testid="quote-comparison-matrix">
+                <thead>
+                  <tr>
+                    <th>Metric</th>
+                    {quotes.map((q) => (
+                      <th key={q.id}>
+                        {q.contractorName}
+                        {q.id === job.winningQuoteId && (
+                          <div style={{ marginTop: 3 }}>
+                            <span className="badge badge-ok">Selected</span>
+                          </div>
+                        )}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Total</strong></td>
+                    {quotes.map((q) => (
+                      <td key={q.id}><strong>{"$" + q.totalAmount.toFixed(0)}</strong></td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td>Parts</td>
+                    {quotes.map((q) => {
+                      const out = outliers.find((o) => o.quoteId === q.id);
+                      return (
+                        <td key={q.id}>
+                          {"$" + q.partsTotal.toFixed(0)}
+                          {out && (
+                            <div style={{ marginTop: 3 }}>
+                              <span className="badge badge-high">+{out.markupPercent}% markup</span>
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                  <tr>
+                    <td>Labor</td>
+                    {quotes.map((q) => (
+                      <td key={q.id}>{"$" + q.laborTotal.toFixed(0)}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td>Warranty</td>
+                    {quotes.map((q) => (
+                      <td key={q.id}>{q.warrantyText}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td>Timeline</td>
+                    {quotes.map((q) => (
+                      <td key={q.id}>{q.timelineText}</td>
+                    ))}
+                  </tr>
+                  <tr>
+                    <td>Missing Basics</td>
+                    {quotes.map((q) => (
+                      <td key={q.id}>
+                        <span className={"badge " + (q.flags.length === 0 ? "badge-ok" : "badge-high")}>
+                          {q.flags.length} flag{q.flags.length === 1 ? "" : "s"}
+                        </span>
+                      </td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {quotes.map((q) => (
+            <div key={q.id} className="card stack">
+              <div className="row-between">
+                <div>
+                  <div className="h3" style={{ margin: 0 }}>
+                    {q.contractorName}{" "}
+                    {q.verifiedPro && <span className="badge badge-ok">Verified Pro</span>}
+                  </div>
+                  <div className="tiny">
+                    Total {"$" + q.totalAmount.toFixed(2)} • Parts {"$" + q.partsTotal.toFixed(0)} • Labor {"$" + q.laborTotal.toFixed(0)}
+                  </div>
+                </div>
+                <div className="row">
+                  {q.id === job.winningQuoteId ? (
+                    <span className="badge badge-ok">Selected Bid</span>
+                  ) : (
+                    <button type="button" className="btn btn-secondary" onClick={() => onSelectWinner(q.id)}>
+                      Select Bid
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {q.flags.length > 0 ? (
+                <div className="stack" style={{ gap: 6 }}>
+                  {q.flags.map((f) => (
+                    <div
+                      key={f.code}
+                      className={"alert " + (f.severity === "high" ? "alert-high" : "alert-medium")}
+                      style={{ padding: "8px 10px" }}
+                    >
+                      <strong style={{ fontSize: 12.5 }}>{f.title}</strong>
+                      <span style={{ fontSize: 12 }}>{f.detail}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="alert alert-ok" style={{ padding: "8px 10px" }}>
+                  <strong>All category basics covered</strong>
+                </div>
+              )}
+
+              <div className="row-between">
+                <button type="button" className="btn btn-primary" onClick={onGoToScope}>
+                  Negotiate &amp; Lock Scope →
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => onDeleteQuote(q.id)}
+                  aria-label={"Remove quote from " + q.contractorName}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
