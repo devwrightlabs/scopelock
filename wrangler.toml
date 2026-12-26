@@ -10,7 +10,7 @@ run_worker_first = true
 [[d1_databases]]
 binding = "DB"
 database_name = "scopelock-db"
-database_id = "local-scopelock-db"
+database_id = "fd2d3aad-ac71-4a21-bae6-af7ab587220a"
 migrations_dir = "migrations"
 
 [vars]
