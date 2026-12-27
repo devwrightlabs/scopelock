@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
+import { formatPiEstimate } from "../../shared/currencyDisplay.ts";
 import {
-  formatPiAmount,
   isValidIsoDate,
   parseWarrantyRecord,
   paymentReleaseCheck,
@@ -132,24 +132,24 @@ export function FinalPaymentWarranty({
           <dl className="stack" style={{ margin: 0 }} data-testid="release-check-totals">
             <div className="row-between">
               <dt>Locked job total (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiAmount(check.lockedTotalUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatPiEstimate(check.lockedTotalUsd, piUsdRate)}</dd>
             </div>
             <div className="row-between">
               <dt>Confirmed paid milestones (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiAmount(check.confirmedPaidUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatPiEstimate(check.confirmedPaidUsd, piUsdRate)}</dd>
             </div>
             <div className="row-between">
               <dt>Remaining balance (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiAmount(check.remainingUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatPiEstimate(check.remainingUsd, piUsdRate)}</dd>
             </div>
             <div className="row-between">
               <dt>Suggested holdback (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiAmount(check.holdbackUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatPiEstimate(check.holdbackUsd, piUsdRate)}</dd>
             </div>
             <div className="row-between">
               <dt>Suggested release amount (est.)</dt>
               <dd style={{ margin: 0 }} data-testid="suggested-release-amount">
-                {formatPiAmount(check.suggestedReleaseUsd, piUsdRate)}
+                {formatPiEstimate(check.suggestedReleaseUsd, piUsdRate)}
               </dd>
             </div>
           </dl>

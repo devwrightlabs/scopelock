@@ -22,8 +22,9 @@ describe("shared currency display formatter", () => {
     );
     expect(formatPiEstimate(200, 0.05, { signed: true })).toBe("+4000.00 Pi");
     expect(formatPiEstimate(-50, 0.05, { signed: true })).toBe("-1000.00 Pi");
-    expect(piEstimateRateNotice(0.05698)).toContain("0.05698 USD ref");
+    expect(piEstimateRateNotice(0.05698)).toBe("Pi amounts are estimates at the current PegPay rate");
     expect(piEstimateRateNotice(0.05698)).not.toContain("$");
+    expect(piEstimateRateNotice(0.05698)).not.toContain("USD");
   });
 
   it("returns Pi estimate unavailable when rate is missing, zero, negative, or non-finite", () => {
