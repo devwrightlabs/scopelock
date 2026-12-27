@@ -12,10 +12,11 @@ import { ScopeKit } from "./components/ScopeKit.tsx";
 import { ChangeOrderShield } from "./components/ChangeOrderShield.tsx";
 import { ProgressPunch } from "./components/ProgressPunch.tsx";
 import { PegPayPanel } from "./components/PegPayPanel.tsx";
+import { FinalPaymentWarranty } from "./components/FinalPaymentWarranty.tsx";
 import { ContractorPortal } from "./components/ContractorPortal.tsx";
 import { ErrorBanner, LoadingSkeleton } from "./components/UiStates.tsx";
 
-type JobTab = "xray" | "scope" | "shield" | "progress" | "pegpay";
+type JobTab = "xray" | "scope" | "shield" | "progress" | "protect" | "pegpay";
 
 function parseContractorTokenFromUrl(): string | null {
   const m = window.location.pathname.match(/^\/c\/([a-f0-9]{16,96})$/i);
@@ -255,7 +256,8 @@ export function App() {
                     ["scope", "2. Scope & PDF"],
                     ["shield", "3. Change Orders"],
                     ["progress", "4. Photos & Punch"],
-                    ["pegpay", "5. Shield & Pay"],
+                    ["protect", "5. Final Pay & Warranty"],
+                    ["pegpay", "6. Shield & Pay"],
                   ] as const
                 ).map(([id, label]) => (
                   <button
@@ -384,6 +386,10 @@ export function App() {
                       onNotify={notify}
                     />
                   );
+                }
+
+                if (activeTab === "protect") {
+                  return <FinalPaymentWarranty bundle={bundle} piUsdRate={piUsdRate} />;
                 }
 
                 return (
