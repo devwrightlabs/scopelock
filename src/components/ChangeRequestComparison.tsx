@@ -1,10 +1,14 @@
 import type { Job, Quote, ChangeOrder, ScopeVersionRecord } from "../../shared/types.ts";
-import { buildChangeRequestComparisons } from "../../shared/changeRequestComparison.ts";
+import {
+  buildChangeRequestComparisons,
+  CREDIT_EXCEEDS_TOTAL_MESSAGE,
+  selectedWinningQuote,
+} from "../../shared/changeRequestComparison.ts";
 import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 
 interface ChangeRequestComparisonProps {
   job: Job;
-  winningQuote?: Quote;
+  quotes: Quote[];
   changeOrders: ChangeOrder[];
   scopeVersions: ScopeVersionRecord[];
   piUsdRate: number | null;
@@ -12,12 +16,15 @@ interface ChangeRequestComparisonProps {
 
 export function ChangeRequestComparisonPanel({
   job,
-  winningQuote,
+  quotes,
   changeOrders,
   scopeVersions,
   piUsdRate,
 }: ChangeRequestComparisonProps) {
-  const comparisons = buildChangeRequestComparisons(job, winningQuote, changeOrders, scopeVersions);
+  const winningQuote = selectedWinningQuote(job, quotes);
+  const comparisons = buildChangeRequestComparisons(job, winningQuote, changeOrders, scopeVersions, quotes);
+  const scopeLocked = comparisons.length > 0 ? comparisons[0].scopeLocked : false;
+  const quoting = job.status === "quoting";
   const decidedCount = changeOrders.filter((c) => c.status !== "pending").length;
 
   return (
@@ -29,7 +36,9 @@ export function ChangeRequestComparisonPanel({
         )}
       </div>
       <p className="muted" style={{ margin: 0 }}>
-        See what each waiting change request does to the locked project total before you approve or decline it.
+        {scopeLocked || comparisons.length === 0
+          ? "See what each waiting change request does to the locked project total before you approve or decline it."
+          : "Scope not locked yet. Each card shows what the project total would be if that one request is approved or declined, before the scope is locked."}
       </p>
       <div className="tiny">{piEstimateRateNotice(piUsdRate)}</div>
 
@@ -39,7 +48,7 @@ export function ChangeRequestComparisonPanel({
           <span style={{ fontSize: 13 }}>
             {decidedCount > 0
               ? decidedCount + " earlier change request" + (decidedCount === 1 ? " is" : "s are") + " already decided. New requests will be compared here before you decide."
-              : "When a contractor or client proposes extra work, this panel shows the locked total if you approve it and if you decline it."}
+              : "When a contractor or client proposes extra work, this panel shows the project total if you approve it and if you decline it."}
           </span>
         </div>
       ) : (
@@ -64,7 +73,21 @@ export function ChangeRequestComparisonPanel({
                 Proposed by {c.proposedBy} • Timeline: {c.timelineDelta || "No change stated"}
               </div>
 
-              {!c.hasWinningQuote && (
+              {!c.scopeLocked && (
+                <div className="alert alert-medium" role="status" data-testid={"co-compare-unlocked-" + c.coNumber}>
+                  <strong>Scope not locked yet</strong>
+                  <span style={{ fontSize: 13 }}>
+                    {quoting
+                      ? "This job is still in quoting. "
+                      : "No locked winning quote yet. "}
+                    {c.hasWinningQuote
+                      ? "Amounts below are based on the unlocked quote, not a locked total."
+                      : "No winning bid is recorded, so amounts below start from 0."}
+                  </span>
+                </div>
+              )}
+
+              {c.scopeLocked && !c.hasWinningQuote && (
                 <div className="alert alert-medium" role="status">
                   <span style={{ fontSize: 13 }}>
                     No winning quote is selected yet, so these totals start from 0. Pick the winning bid in Quote X-Ray first.
@@ -74,26 +97,35 @@ export function ChangeRequestComparisonPanel({
 
               <div className="stack" style={{ gap: 6 }}>
                 <div className="row-between" style={{ background: "#f8fafc", borderRadius: 10, padding: "10px 12px" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700 }}>Locked total now</span>
+                  <span style={{ fontSize: 13, fontWeight: 700 }} data-testid={"co-compare-now-label-" + c.coNumber}>
+                    {c.scopeLocked ? "Locked total now" : c.hasWinningQuote ? "Unlocked quote total now" : "Scope not locked yet"}
+                  </span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-now-" + c.coNumber}>
                     {formatPiEstimate(c.currentLockedTotal, piUsdRate)}
                   </span>
                 </div>
                 <div className="row-between" style={{ background: "#ecfdf5", borderRadius: 10, padding: "10px 12px" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700 }}>If approved</span>
+                  <span style={{ fontSize: 13, fontWeight: 700 }}>If this request is approved</span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-approve-" + c.coNumber}>
-                    {formatPiEstimate(c.totalIfApproved, piUsdRate)}
+                    {c.creditExceedsTotal ? "Cannot approve" : formatPiEstimate(c.totalIfApproved, piUsdRate)}
                   </span>
                 </div>
                 <div className="row-between" style={{ background: "#fef2f2", borderRadius: 10, padding: "10px 12px" }}>
-                  <span style={{ fontSize: 13, fontWeight: 700 }}>If declined</span>
+                  <span style={{ fontSize: 13, fontWeight: 700 }}>If this request is declined</span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-decline-" + c.coNumber}>
                     {formatPiEstimate(c.totalIfDeclined, piUsdRate)}
                   </span>
                 </div>
               </div>
 
-              {c.growthIfApprovedPercent !== null && c.hasWinningQuote && (
+              {c.creditExceedsTotal && (
+                <div className="alert alert-high" role="alert" data-testid={"co-compare-credit-warning-" + c.coNumber}>
+                  <strong>Credit exceeds the current total</strong>
+                  <span style={{ fontSize: 13 }}>{CREDIT_EXCEEDS_TOTAL_MESSAGE}</span>
+                </div>
+              )}
+
+              {c.growthIfApprovedPercent !== null && c.hasWinningQuote && !c.creditExceedsTotal && (
                 <div className="tiny">
                   Approving makes the job {c.growthIfApprovedPercent >= 0 ? "+" : ""}
                   {c.growthIfApprovedPercent}% versus the original winning quote of {formatPiEstimate(c.baseTotal, piUsdRate)}.

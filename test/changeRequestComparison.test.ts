@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildChangeRequestComparisons, findScopeMatches } from "../shared/changeRequestComparison.ts";
+import {
+  buildChangeRequestComparisons,
+  creditExceedsProjectTotal,
+  currentProjectTotal,
+  findScopeMatches,
+  isScopeLockedForTotals,
+} from "../shared/changeRequestComparison.ts";
 import { createDefaultScope } from "../shared/quoteParser.ts";
 import { formatPiEstimate } from "../shared/currencyDisplay.ts";
 import type { ChangeOrder, Job, Quote } from "../shared/types.ts";
@@ -50,6 +56,48 @@ function co(partial: Partial<ChangeOrder>): ChangeOrder {
 }
 
 describe("change-request comparison", () => {
+  it("does not treat a quoting job as locked, even when App would fall back to quotes[0]", () => {
+    const firstQuote = { id: "q-first", totalAmount: 1000 } as Quote;
+    const job = makeJob({ status: "quoting", winningQuoteId: null });
+    expect(isScopeLockedForTotals(job, [firstQuote], [])).toBe(false);
+    // Caller passes quotes[0] as the fallback winning quote, as App.tsx does.
+    const result = buildChangeRequestComparisons(job, firstQuote, [co({ priceDelta: 200 })], [], [firstQuote]);
+    expect(result[0].scopeLocked).toBe(false);
+    expect(result[0].hasWinningQuote).toBe(false);
+    expect(result[0].currentLockedTotal).toBe(0);
+
+    // A selected but not yet locked winning bid is still unlocked.
+    const selected = makeJob({ status: "quoting", winningQuoteId: "q1" });
+    const sel = buildChangeRequestComparisons(selected, quote, [co({ priceDelta: 200 })], [], [quote]);
+    expect(sel[0].scopeLocked).toBe(false);
+    expect(sel[0].hasWinningQuote).toBe(true);
+    expect(sel[0].currentLockedTotal).toBe(1000);
+
+    const locked = buildChangeRequestComparisons(makeJob(), quote, [co({ priceDelta: 200 })], [], [quote]);
+    expect(locked[0].scopeLocked).toBe(true);
+  });
+
+  it("flags a pending credit larger than the current total instead of showing a negative total as approvable", () => {
+    const big = buildChangeRequestComparisons(makeJob(), quote, [co({ priceDelta: -1500 })], [], [quote]);
+    expect(big[0].currentLockedTotal).toBe(1000);
+    expect(big[0].totalIfApproved).toBe(-500);
+    expect(big[0].creditExceedsTotal).toBe(true);
+
+    const exact = buildChangeRequestComparisons(makeJob(), quote, [co({ priceDelta: -1000 })], [], [quote]);
+    expect(exact[0].creditExceedsTotal).toBe(false);
+    expect(exact[0].totalIfApproved).toBe(0);
+
+    const orders = [
+      co({ id: "a", status: "approved", priceDelta: -400 }),
+      co({ id: "p", coNumber: "CO-02", status: "pending", priceDelta: -700 }),
+    ];
+    expect(currentProjectTotal(makeJob(), [quote], orders)).toBe(600);
+    expect(creditExceedsProjectTotal(-700, 600)).toBe(true);
+    expect(creditExceedsProjectTotal(700, 600)).toBe(false);
+    // No recorded winning bid: any credit exceeds a total of 0.
+    expect(currentProjectTotal(makeJob({ winningQuoteId: null }), [quote], [])).toBe(0);
+  });
+
   it("compares the locked total if a pending request is approved versus declined", () => {
     const orders = [
       co({ id: "a", coNumber: "CO-01", status: "approved", priceDelta: 100 }),

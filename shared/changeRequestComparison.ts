@@ -1,5 +1,6 @@
 import type { ChangeOrder, Job, Quote } from "./types.ts";
 import { computeLockedTotal } from "./driftDetector.ts";
+import { isJobLocked } from "./jobProtection.ts";
 
 /**
  * Change-request comparison (display only, no stored data changes).
@@ -30,6 +31,10 @@ export interface ChangeRequestComparison {
   baseTotal: number;
   growthIfApprovedPercent: number | null;
   hasWinningQuote: boolean;
+  /** True only when the job passes the same locked-state check as Final Pay. */
+  scopeLocked: boolean;
+  /** True when approving this request would push the project total below zero. */
+  creditExceedsTotal: boolean;
   scopeMatches: ScopeMatch[];
   scopeChangedSinceRequest: boolean;
   requestedScopeVersion: number | null;
@@ -73,13 +78,68 @@ export function findScopeMatches(job: Job, co: ChangeOrder): ScopeMatch[] {
   return matches;
 }
 
+function round2b(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/**
+ * The quote the project total is based on: only the quote recorded as the winning bid.
+ * Never falls back to the first quote in the list.
+ */
+export function selectedWinningQuote(job: Pick<Job, "winningQuoteId">, quotes: Quote[]): Quote | undefined {
+  if (!job.winningQuoteId) return undefined;
+  return quotes.find((q) => q.id === job.winningQuoteId);
+}
+
+/**
+ * Same locked-state check as Final Pay: the job status is locked/in progress/completed,
+ * a winning quote is recorded, and the locked total is above zero.
+ */
+export function isScopeLockedForTotals(
+  job: Pick<Job, "status" | "winningQuoteId">,
+  quotes: Quote[],
+  changeOrders: ChangeOrder[],
+): boolean {
+  if (!isJobLocked(job)) return false;
+  const winning = selectedWinningQuote(job, quotes);
+  if (!winning) return false;
+  return computeLockedTotal(winning, changeOrders).lockedTotal > 0;
+}
+
+/**
+ * Current project total used to decide whether a credit is too large:
+ * the recorded winning quote plus approved change orders (0 when no winning bid is recorded).
+ */
+export function currentProjectTotal(
+  job: Pick<Job, "winningQuoteId">,
+  quotes: Quote[],
+  changeOrders: ChangeOrder[],
+): number {
+  return computeLockedTotal(selectedWinningQuote(job, quotes), changeOrders).lockedTotal;
+}
+
+/** A credit (negative price delta) larger than the current project total. */
+export function creditExceedsProjectTotal(priceDelta: number, currentTotal: number): boolean {
+  if (!Number.isFinite(priceDelta) || priceDelta >= 0) return false;
+  return round2b(currentTotal + priceDelta) < 0;
+}
+
+export const CREDIT_EXCEEDS_TOTAL_MESSAGE =
+  "This credit is larger than the current project total, so it cannot be approved. Decline it or log a smaller credit.";
+
 export function buildChangeRequestComparisons(
   job: Job,
   winningQuote: Quote | undefined,
   changeOrders: ChangeOrder[],
   scopeVersions: { version: number; scopeHash: string }[] = [],
+  quotes?: Quote[],
 ): ChangeRequestComparison[] {
-  const totals = computeLockedTotal(winningQuote, changeOrders);
+  // Only trust the passed quote when it is the recorded winning bid.
+  const baseQuote =
+    winningQuote && job.winningQuoteId && winningQuote.id === job.winningQuoteId ? winningQuote : undefined;
+  const totals = computeLockedTotal(baseQuote, changeOrders);
+  const quoteList = quotes ?? (baseQuote ? [baseQuote] : []);
+  const scopeLocked = isScopeLockedForTotals(job, quoteList, changeOrders);
   const pending = changeOrders.filter((c) => c.status === "pending");
   return pending.map((co) => {
     const delta = Number.isFinite(co.priceDelta) ? co.priceDelta : 0;
@@ -103,7 +163,9 @@ export function buildChangeRequestComparisons(
       totalIfDeclined: totals.lockedTotal,
       baseTotal: totals.baseTotal,
       growthIfApprovedPercent: growth,
-      hasWinningQuote: Boolean(winningQuote),
+      hasWinningQuote: Boolean(baseQuote),
+      scopeLocked,
+      creditExceedsTotal: creditExceedsProjectTotal(delta, totals.lockedTotal),
       scopeMatches: findScopeMatches(job, co),
       scopeChangedSinceRequest: scopeChanged,
       requestedScopeVersion: requested ? requested.version : null,

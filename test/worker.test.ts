@@ -488,3 +488,73 @@ describe("Live PegPay rate via service binding and fallback", () => {
     expect(fbBody.rateSource).toBe("fallback");
   });
 });
+
+describe("Change-order credit larger than the project total", () => {
+  beforeEach(() => resetRateLimitsForTest());
+
+  it("refuses to approve a credit that would make the project total negative, but allows declining it", async () => {
+    const repo = new MemoryScopeLockRepo();
+    const env: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true" };
+    const call = (path: string, init: RequestInit = {}) =>
+      handleFetch(new Request("https://scopelock.test" + path, init), env, { repo });
+
+    const loginRes = await call("/api/auth/demo", { method: "POST", body: JSON.stringify({}) });
+    const { sessionToken } = (await loginRes.json()) as { sessionToken: string };
+    const headers = { "Content-Type": "application/json", Authorization: "Bearer " + sessionToken };
+
+    const createRes = await call("/api/jobs", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Credit Job", domain: "home", category: "plumbing", propertyOrVehicle: "1 Main" }),
+    });
+    const { job } = (await createRes.json()) as { job: { id: string } };
+
+    const quoteRes = await call("/api/jobs/" + job.id + "/quotes", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ contractorName: "Ace", rawText: "Total 1000", totalAmount: 1000 }),
+    });
+    expect(quoteRes.status).toBe(201);
+    const quoteBody = (await quoteRes.json()) as { quote: { id: string; totalAmount: number } };
+    expect(quoteBody.quote.totalAmount).toBe(1000);
+    const patch = await call("/api/jobs/" + job.id, {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify({ winningQuoteId: quoteBody.quote.id, status: "locked" }),
+    });
+    expect(patch.status).toBe(200);
+
+    const mkCo = async (priceDelta: number) => {
+      const res = await call("/api/jobs/" + job.id + "/change-orders", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ description: "Credit adjustment", priceDelta }),
+      });
+      expect(res.status).toBe(201);
+      return ((await res.json()) as { changeOrder: { id: string } }).changeOrder.id;
+    };
+    const decide = (id: string, decision: string) =>
+      call("/api/jobs/" + job.id + "/change-orders/" + id + "/decide", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ decision }),
+      });
+
+    const bigCredit = await mkCo(-1500);
+    const blocked = await decide(bigCredit, "approved");
+    expect(blocked.status).toBe(409);
+    expect(((await blocked.json()) as { error: string }).error).toContain("larger than the current project total");
+    const stillPending = await repo.getChangeOrder(bigCredit);
+    expect(stillPending?.status).toBe("pending");
+
+    const declined = await decide(bigCredit, "declined");
+    expect(declined.status).toBe(200);
+
+    const okCredit = await mkCo(-400);
+    expect((await decide(okCredit, "approved")).status).toBe(200);
+    // Current total is now 600, so a -700 credit must be refused.
+    const second = await mkCo(-700);
+    expect((await decide(second, "approved")).status).toBe(409);
+    expect((await repo.getChangeOrder(second))?.status).toBe("pending");
+  });
+});

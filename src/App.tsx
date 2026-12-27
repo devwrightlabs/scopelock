@@ -337,6 +337,7 @@ export function App() {
                     <ChangeOrderShield
                       job={bundle.job}
                       winningQuote={winningQuote}
+                      quotes={bundle.quotes}
                       links={bundle.contractorLinks}
                       changeOrders={bundle.changeOrders}
                       scopeVersions={bundle.scopeVersions}
@@ -361,7 +362,13 @@ export function App() {
                         notify("Change order logged.");
                       }}
                       onDecideChangeOrder={async (coId, decision, note) => {
-                        await api.decideChangeOrder(bundle.job.id, coId, decision, note);
+                        try {
+                          await api.decideChangeOrder(bundle.job.id, coId, decision, note);
+                        } catch (e) {
+                          await refreshBundle(bundle.job.id);
+                          notify(e instanceof Error ? e.message : "Could not save the change-order decision.");
+                          return;
+                        }
                         await refreshBundle(bundle.job.id);
                         notify("Change order " + decision + ".");
                       }}

@@ -32,6 +32,11 @@ import {
 import type { ScopeLockRepo } from "./db.ts";
 import { checkRateLimit, generateId, generateSecureToken, sha256Hex } from "./shield.ts";
 import { resolveLivePiUsdRate, type PegPayRateEnv } from "./pegpayRate.ts";
+import {
+  CREDIT_EXCEEDS_TOTAL_MESSAGE,
+  creditExceedsProjectTotal,
+  currentProjectTotal,
+} from "../shared/changeRequestComparison.ts";
 
 export interface WorkerEnv extends AuthEnv {
   DB?: D1Database;
@@ -760,6 +765,13 @@ export async function handleApiRequest(
     const body = await readJson<{ decision?: "approved" | "declined"; note?: string }>(request);
     if (body?.decision !== "approved" && body?.decision !== "declined") {
       return json({ error: "Decision must be 'approved' or 'declined'." }, 400);
+    }
+    if (body.decision === "approved") {
+      const [quotes, orders] = await Promise.all([repo.listQuotes(jobId), repo.listChangeOrders(jobId)]);
+      const currentTotal = currentProjectTotal(job, quotes, orders);
+      if (creditExceedsProjectTotal(co.priceDelta, currentTotal)) {
+        return json({ error: CREDIT_EXCEEDS_TOTAL_MESSAGE, code: "credit_exceeds_total" }, 409);
+      }
     }
     co.status = body.decision;
     co.decisionNote = (body.note || "").trim();
