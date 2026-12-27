@@ -132,9 +132,70 @@ function readSeenScope(body: { scopeVersion?: number; scopeHash?: string } | nul
   return { scopeVersion: version, scopeHash: hash };
 }
 
-async function computeScopeHash(jobId: string, version: number, scope: ScopeDefinition): Promise<string> {
-  return sha256Hex(JSON.stringify({ jobId, version, scope }));
+/**
+ * Hash of the signed snapshot: the scope version plus the agreed winning quote and its total,
+ * so a signature covers the "Agreed Base" the signer saw. Hashes stored before this change keep
+ * their old value until the scope is edited or the winning quote changes.
+ */
+async function computeScopeHash(
+  jobId: string,
+  version: number,
+  scope: ScopeDefinition,
+  agreement: { winningQuoteId: string | null; winningQuoteTotal: number | null }
+): Promise<string> {
+  return sha256Hex(
+    JSON.stringify({
+      jobId,
+      version,
+      scope,
+      winningQuoteId: agreement.winningQuoteId,
+      winningQuoteTotal: agreement.winningQuoteTotal,
+    })
+  );
 }
+
+async function agreementFor(repo: ScopeLockRepo, jobId: string, winningQuoteId: string | null | undefined) {
+  if (!winningQuoteId) return { winningQuoteId: null, winningQuoteTotal: null };
+  const quote = await repo.getQuote(winningQuoteId);
+  return { winningQuoteId, winningQuoteTotal: quote && quote.jobId === jobId ? quote.totalAmount : null };
+}
+
+/**
+ * Apply a winning-quote change. When the recorded winner actually changes, the job moves to a new
+ * unsigned scope version in the same atomic write, and the new hash covers the new winner and total.
+ * The earlier version's history record keeps the signatures that were given on it.
+ * Retries if the scope or winner changed between reading and writing.
+ */
+async function changeWinnerAndRequireResign(
+  repo: ScopeLockRepo,
+  jobId: string,
+  winningQuoteId: string | null,
+  mode: "set" | "first" | "clear"
+): Promise<"applied" | "unchanged" | "missing_quote" | "would_go_negative"> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const job = await repo.getJob(jobId);
+    if (!job) return "unchanged";
+    const currentWinner = job.winningQuoteId ?? null;
+    const target = mode === "clear" ? null : winningQuoteId;
+    const nextVersion = job.scopeVersion + 1;
+    // The hash depends only on the target winner, so compute it from the target quote directly.
+    const agreement = await agreementFor(repo, jobId, target);
+    const nextHash = await computeScopeHash(jobId, nextVersion, job.scope, agreement);
+    const result = await repo.changeWinningQuoteWithSnapshot(
+      jobId,
+      winningQuoteId,
+      mode,
+      new Date().toISOString(),
+      { scopeVersion: job.scopeVersion, scopeHash: job.scopeHash, winningQuoteId: currentWinner },
+      { scopeVersion: nextVersion, scopeHash: nextHash, versionId: generateId("sv") }
+    );
+    if (result !== "stale") return result;
+  }
+  return "unchanged";
+}
+
+const RELOAD_TO_SIGN = "This page is out of date and did not say which scope version you saw. Please reload the page, review the latest scope and agreed price, and then sign.";
+const RELOAD_TO_EDIT = "This page is out of date and did not say which scope version you loaded. Please reload the page and review the latest scope before saving.";
 
 async function requireAuth(request: Request, env: WorkerEnv, repo: ScopeLockRepo): Promise<User | null> {
   const token = extractTokenFromRequest(request);
@@ -310,7 +371,7 @@ export async function handleApiRequest(
       if (!signer) return json({ error: "Contractor name is required to sign." }, 400);
       const seen = readSeenScope(body);
       if (!seen) {
-        return json({ error: "The scope changed since you opened it. Please review the new scope before signing.", code: "scope_version_required" }, 409);
+        return json({ error: RELOAD_TO_SIGN, code: "scope_version_required" }, 409);
       }
       const now = new Date().toISOString();
       // Write only the contractor signature and status, decided from the stored row,
@@ -433,7 +494,7 @@ export async function handleApiRequest(
     const now = new Date().toISOString();
     const jobId = generateId("job");
     const scope = createDefaultScope(category, body.title.trim());
-    const scopeHash = await computeScopeHash(jobId, 1, scope);
+    const scopeHash = await computeScopeHash(jobId, 1, scope, { winningQuoteId: null, winningQuoteTotal: null });
 
     const job: Job = {
       id: jobId,
@@ -519,7 +580,8 @@ export async function handleApiRequest(
 
     if (body && "winningQuoteId" in body) {
       const nextWinner = body.winningQuoteId ? body.winningQuoteId : null;
-      const changed = await repo.setWinningQuoteUnlessNegative(jobId, nextWinner, now);
+      // A real winner change also starts a new unsigned scope version whose hash covers the new winner and total.
+      const changed = await changeWinnerAndRequireResign(repo, jobId, nextWinner, "set");
       if (changed === "missing_quote") {
         return json({ error: "Winning quote not found for this job." }, 404);
       }
@@ -611,7 +673,8 @@ export async function handleApiRequest(
     await repo.createQuote(quote);
     if (!job.winningQuoteId) {
       // Set the winner only while none is recorded, and write only winning_quote_id.
-      await repo.assignFirstWinningQuoteIfNone(jobId, quote.id, new Date().toISOString());
+      // Recording the first winner changes the agreed base, so it starts a new unsigned scope version.
+      await changeWinnerAndRequireResign(repo, jobId, quote.id, "first");
     }
     return json({ quote }, 201);
   }
@@ -645,7 +708,8 @@ export async function handleApiRequest(
       }
       // Clear the winner only if it still points at the deleted quote, touching only winning_quote_id,
       // so a newer winner or status saved meanwhile is kept.
-      await repo.clearWinningQuoteIfMatches(jobId, q.id, new Date().toISOString());
+      // If this clears the recorded winner, the agreed base changes, so start a new unsigned scope version.
+      await changeWinnerAndRequireResign(repo, jobId, q.id, "clear");
       return json({ ok: true });
     }
   }
@@ -658,10 +722,10 @@ export async function handleApiRequest(
     const expectedVersion = body.expectedScopeVersion;
     const expectedHash = typeof body.expectedScopeHash === "string" ? body.expectedScopeHash.trim() : "";
     if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 1 || !expectedHash) {
-      return json({ error: staleEdit, code: "scope_version_required" }, 409);
+      return json({ error: RELOAD_TO_EDIT, code: "scope_version_required" }, 409);
     }
     const nextVersion = expectedVersion + 1;
-    const nextHash = await computeScopeHash(job.id, nextVersion, body.scope);
+    const nextHash = await computeScopeHash(job.id, nextVersion, body.scope, await agreementFor(repo, job.id, job.winningQuoteId));
     const now = new Date().toISOString();
 
     // Any edit invalidates prior signatures so both parties re-approve the exact hashed version.
@@ -706,7 +770,7 @@ export async function handleApiRequest(
     const role = body?.role === "contractor" ? "contractor" : "owner";
     const seen = readSeenScope(body);
     if (!seen) {
-      return json({ error: "The scope changed since you opened it. Please review the new scope before signing.", code: "scope_version_required" }, 409);
+      return json({ error: RELOAD_TO_SIGN, code: "scope_version_required" }, 409);
     }
     const now = new Date().toISOString();
 
