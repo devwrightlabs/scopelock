@@ -500,13 +500,36 @@ export async function handleApiRequest(
       status?: Job["status"];
       winningQuoteId?: string | null;
     }>(request);
-    if (body?.title) job.title = body.title.trim();
-    if (typeof body?.propertyOrVehicle === "string") job.propertyOrVehicle = body.propertyOrVehicle.trim();
-    if (body?.status) job.status = body.status;
-    if (body && "winningQuoteId" in body) job.winningQuoteId = body.winningQuoteId ?? null;
-    job.updatedAt = new Date().toISOString();
-    await repo.updateJob(job);
-    return json({ job });
+    const now = new Date().toISOString();
+    const details: { title?: string; propertyOrVehicle?: string; status?: Job["status"] } = {};
+    if (body?.title) details.title = body.title.trim();
+    if (typeof body?.propertyOrVehicle === "string") details.propertyOrVehicle = body.propertyOrVehicle.trim();
+    if (body?.status) details.status = body.status;
+
+    if (body && "winningQuoteId" in body) {
+      const nextWinner = body.winningQuoteId ? body.winningQuoteId : null;
+      const changed = await repo.setWinningQuoteUnlessNegative(jobId, nextWinner, now);
+      if (changed === "missing_quote") {
+        return json({ error: "Winning quote not found for this job." }, 404);
+      }
+      if (changed === "would_go_negative") {
+        return json(
+          {
+            error:
+              "This winning quote cannot be changed because approved credits would leave the project total below zero.",
+            code: "winning_quote_change_negative_total",
+          },
+          409
+        );
+      }
+    }
+
+    // Write only the fields this request changes so a concurrent winner change is not overwritten.
+    if (details.title !== undefined || details.propertyOrVehicle !== undefined || details.status !== undefined) {
+      await repo.updateJobDetails(jobId, details, now);
+    }
+    const updated = await repo.getJob(jobId);
+    return json({ job: updated ?? job });
   }
 
   // Quotes
@@ -795,9 +818,8 @@ export async function handleApiRequest(
       return json({ error: CREDIT_EXCEEDS_TOTAL_MESSAGE, code: "credit_exceeds_total" }, 409);
     }
     if (body.decision === "approved" && job.status === "locked") {
-      job.status = "in_progress";
-      job.updatedAt = co.decidedAt;
-      await repo.updateJob(job);
+      // Update only the status. Saving the earlier job copy could restore an old winning quote.
+      await repo.markLockedJobInProgress(jobId, co.decidedAt || new Date().toISOString());
     }
     return json({ changeOrder: co });
   }
