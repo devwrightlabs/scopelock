@@ -96,6 +96,23 @@ export interface ScopeLockRepo {
    * Touches only winning_quote_id.
    */
   clearWinningQuoteIfMatches(jobId: string, quoteId: string, updatedAt: string): Promise<void>;
+  /**
+   * Change the recorded winning quote and, in the same atomic write, move the job to a new
+   * unsigned scope version whose hash covers the new winning quote and its total.
+   * The write applies only while the job still has the scope version, hash, and winner the caller read.
+   * mode "set": apply winningQuoteId (or clear it when null) unless the resulting total would be negative.
+   * mode "first": record winningQuoteId only while no winner is recorded.
+   * mode "clear": clear the winner only while it still points at winningQuoteId.
+   * Returns "unchanged" when the stored winner already equals the requested one (nothing is written).
+   */
+  changeWinningQuoteWithSnapshot(
+    jobId: string,
+    winningQuoteId: string | null,
+    mode: "set" | "first" | "clear",
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
+  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative">;
   /** Mark the project shield unlocked. Touches only shield_unlocked. */
   markShieldUnlocked(jobId: string, updatedAt: string): Promise<void>;
   /**
@@ -692,6 +709,96 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
       .run();
   }
 
+  async changeWinningQuoteWithSnapshot(
+    jobId: string,
+    winningQuoteId: string | null,
+    mode: "set" | "first" | "clear",
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
+  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative"> {
+    const job = await this.getJob(jobId);
+    if (!job) return "stale";
+    const currentWinner = job.winningQuoteId ?? null;
+    const target = mode === "clear" ? null : winningQuoteId;
+    if (mode === "clear" && currentWinner !== winningQuoteId) return "unchanged";
+    if (mode === "first" && currentWinner !== null) return "unchanged";
+    if (mode === "set" && currentWinner === target) {
+      if (target !== null) {
+        const quote = await this.getQuote(target);
+        if (!quote || quote.jobId !== jobId) return "missing_quote";
+      }
+      return "unchanged";
+    }
+    if (target !== null) {
+      const quote = await this.getQuote(target);
+      if (!quote || quote.jobId !== jobId) return "missing_quote";
+    }
+    if (job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash || currentWinner !== (expected.winningQuoteId ?? null)) {
+      return "stale";
+    }
+    const guardSql =
+      mode === "set"
+        ? ` AND (
+             ? IS NULL
+             OR EXISTS (SELECT 1 FROM quotes WHERE quotes.id = ? AND quotes.job_id = jobs.id)
+           )
+           AND ROUND(
+             COALESCE((SELECT q.total_amount FROM quotes q WHERE q.id = ? AND q.job_id = jobs.id), 0)
+             + COALESCE((SELECT SUM(c.price_delta) FROM change_orders c WHERE c.job_id = jobs.id AND c.status = 'approved'), 0)
+           , 2) >= 0`
+        : mode === "first"
+          ? " AND winning_quote_id IS NULL AND EXISTS (SELECT 1 FROM quotes WHERE quotes.id = ? AND quotes.job_id = jobs.id)"
+          : " AND winning_quote_id = ?";
+    const guardBinds: unknown[] = mode === "set" ? [target, target, target] : mode === "first" ? [target] : [winningQuoteId];
+    const results = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE jobs SET
+             winning_quote_id = ?,
+             scope_version = ?,
+             scope_hash = ?,
+             owner_signed_name = NULL,
+             owner_signed_at = NULL,
+             contractor_signed_name = NULL,
+             contractor_signed_at = NULL,
+             status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
+             updated_at = ?
+           WHERE id = ? AND scope_version = ? AND scope_hash = ? AND winning_quote_id IS ?` + guardSql
+        )
+        .bind(
+          target,
+          snapshot.scopeVersion,
+          snapshot.scopeHash,
+          updatedAt,
+          jobId,
+          expected.scopeVersion,
+          expected.scopeHash,
+          expected.winningQuoteId ?? null,
+          ...guardBinds
+        ),
+      this.db
+        .prepare(
+          `INSERT INTO scope_versions (id, job_id, version, scope_json, scope_hash, owner_signed_name, owner_signed_at, contractor_signed_name, contractor_signed_at, created_at)
+           SELECT ?, ?, ?, scope_json, ?, NULL, NULL, NULL, NULL, ?
+           FROM jobs
+           WHERE id = ? AND scope_version = ? AND scope_hash = ?`
+        )
+        .bind(snapshot.versionId, jobId, snapshot.scopeVersion, snapshot.scopeHash, updatedAt, jobId, snapshot.scopeVersion, snapshot.scopeHash),
+    ]);
+    if ((results[0]?.meta?.changes ?? 0) > 0) return "applied";
+    const after = await this.getJob(jobId);
+    if (!after) return "stale";
+    if (target !== null) {
+      const quote = await this.getQuote(target);
+      if (!quote || quote.jobId !== jobId) return mode === "clear" ? "unchanged" : "missing_quote";
+    }
+    if (after.scopeVersion !== expected.scopeVersion || after.scopeHash !== expected.scopeHash || (after.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)) {
+      return "stale";
+    }
+    return mode === "set" ? "would_go_negative" : "unchanged";
+  }
+
   async markShieldUnlocked(jobId: string, updatedAt: string): Promise<void> {
     await this.db
       .prepare("UPDATE jobs SET shield_unlocked = 1, updated_at = ? WHERE id = ?")
@@ -1271,6 +1378,61 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
     if (!job || job.winningQuoteId !== quoteId) return;
     job.winningQuoteId = null;
     job.updatedAt = updatedAt;
+  }
+
+  async changeWinningQuoteWithSnapshot(
+    jobId: string,
+    winningQuoteId: string | null,
+    mode: "set" | "first" | "clear",
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
+  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative"> {
+    const job = this.jobs.get(jobId);
+    if (!job) return "stale";
+    const currentWinner = job.winningQuoteId ?? null;
+    const target = mode === "clear" ? null : winningQuoteId;
+    if (mode === "clear" && currentWinner !== winningQuoteId) return "unchanged";
+    if (mode === "first" && currentWinner !== null) return "unchanged";
+    if (target !== null) {
+      const quote = this.quotes.get(target);
+      if (!quote || quote.jobId !== jobId) return "missing_quote";
+    }
+    if (mode === "set" && currentWinner === target) return "unchanged";
+    if (job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash || currentWinner !== (expected.winningQuoteId ?? null)) {
+      return "stale";
+    }
+    if (mode === "set") {
+      let base = 0;
+      if (target !== null) base = this.quotes.get(target)?.totalAmount ?? 0;
+      let approved = 0;
+      for (const other of this.changeOrders.values()) {
+        if (other.jobId === jobId && other.status === "approved") approved += other.priceDelta;
+      }
+      if (Math.round((base + approved) * 100) / 100 < 0) return "would_go_negative";
+    }
+    job.winningQuoteId = target;
+    job.scopeVersion = snapshot.scopeVersion;
+    job.scopeHash = snapshot.scopeHash;
+    job.ownerSignedName = null;
+    job.ownerSignedAt = null;
+    job.contractorSignedName = null;
+    job.contractorSignedAt = null;
+    if (job.status === "locked") job.status = "quoting";
+    job.updatedAt = updatedAt;
+    await this.addScopeVersion({
+      id: snapshot.versionId,
+      jobId,
+      version: snapshot.scopeVersion,
+      scope: structuredClone(job.scope),
+      scopeHash: snapshot.scopeHash,
+      ownerSignedName: null,
+      ownerSignedAt: null,
+      contractorSignedName: null,
+      contractorSignedAt: null,
+      createdAt: updatedAt,
+    });
+    return "applied";
   }
 
   async markShieldUnlocked(jobId: string, updatedAt: string): Promise<void> {

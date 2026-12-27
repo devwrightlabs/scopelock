@@ -154,12 +154,13 @@ describe("Quote deletion keeps a newer winner and status (local D1)", () => {
     expect((await ctx.delQuote(ctx.quoteId)).status).toBe(200);
     const row = await ctx.stored();
     expect(row.winning_quote_id).toBeNull();
-    expect(row.status).toBe("locked");
+    // Clearing the agreed winner clears signatures, so a locked job returns to quoting for fresh sign-off.
+    expect(row.status).toBe("quoting");
   });
 
   it("does not restore the old status when the status changes while the winning quote is deleted", async () => {
     const ctx = await setup();
-    const state = beforeWrite(ctx.repo, "clearWinningQuoteIfMatches", async () => {
+    const state = beforeWrite(ctx.repo, "changeWinningQuoteWithSnapshot", async () => {
       await ctx.db.prepare("UPDATE jobs SET status = 'in_progress' WHERE id = ?").bind(ctx.jobId).run();
     });
     // Also catch the old whole-job save if it were still used.
@@ -180,7 +181,7 @@ describe("Quote deletion keeps a newer winner and status (local D1)", () => {
     // The delete route read the job while "other" was the winner; the winner then moved on.
     await ctx.db.prepare("UPDATE jobs SET winning_quote_id = ? WHERE id = ?").bind(other, ctx.jobId).run();
     const stale = beforeWrite(ctx.repo, "updateJob", async () => {});
-    const change = beforeWrite(ctx.repo, "clearWinningQuoteIfMatches", async () => {
+    const change = beforeWrite(ctx.repo, "changeWinningQuoteWithSnapshot", async () => {
       await ctx.db.prepare("UPDATE jobs SET winning_quote_id = ? WHERE id = ?").bind(replacement, ctx.jobId).run();
     });
     expect((await ctx.delQuote(other)).status).toBe(200);
@@ -221,7 +222,7 @@ describe("First quote races (local D1)", () => {
     const inject = async () => {
       await ctx.db.prepare("UPDATE jobs SET winning_quote_id = ?, status = 'locked' WHERE id = ?").bind(chosen, ctx.jobId).run();
     };
-    const a = beforeWrite(ctx.repo, "assignFirstWinningQuoteIfNone", inject);
+    const a = beforeWrite(ctx.repo, "changeWinningQuoteWithSnapshot", inject);
     const b = beforeWrite(ctx.repo, "updateJob", inject);
     const late = await ctx.addQuote("Late", 700);
     expect(a.fired || b.fired).toBe(true);
@@ -236,7 +237,7 @@ describe("First quote races (local D1)", () => {
     const inject = async () => {
       await ctx.db.prepare("UPDATE jobs SET status = 'in_progress' WHERE id = ?").bind(ctx.jobId).run();
     };
-    const a = beforeWrite(ctx.repo, "assignFirstWinningQuoteIfNone", inject);
+    const a = beforeWrite(ctx.repo, "changeWinningQuoteWithSnapshot", inject);
     const b = beforeWrite(ctx.repo, "updateJob", inject);
     const first = await ctx.addQuote("Ace", 1000);
     expect(a.fired || b.fired).toBe(true);
@@ -348,7 +349,8 @@ describe("Signing, scope edits, and shield unlock keep newer winners (local D1)"
     const row = await ctx.stored();
     expect(row.winning_quote_id).toBe(replacement);
     expect(row.owner_signed_name).toBeNull();
-    expect(row.scope_version).toBe(2);
+    // v1 -> v2 when the first quote became the winner, v2 -> v3 for this scope edit.
+    expect(row.scope_version).toBe(3);
     expect(row.status).toBe("quoting");
   });
 
