@@ -1,4 +1,5 @@
 import type { ChangeOrder, DriftAlert, Job, PunchItem, Quote } from "./types.ts";
+import { formatPiEstimate } from "./currencyDisplay.ts";
 
 export function computeLockedTotal(winningQuote: Quote | undefined, changeOrders: ChangeOrder[]): {
   baseTotal: number;
@@ -29,7 +30,8 @@ export function detectScopeDrift(
   job: Job,
   winningQuote: Quote | undefined,
   changeOrders: ChangeOrder[],
-  punchItems: PunchItem[]
+  punchItems: PunchItem[],
+  piUsdRate?: number | null
 ): DriftAlert[] {
   const alerts: DriftAlert[] = [];
   const totals = computeLockedTotal(winningQuote, changeOrders);
@@ -37,12 +39,15 @@ export function detectScopeDrift(
   const pendingCos = changeOrders.filter((c) => c.status === "pending");
   if (pendingCos.length > 0) {
     const first = pendingCos[0];
-    const sign = first.priceDelta >= 0 ? "+" : "";
+    const deltaLabel = formatPiEstimate(first.priceDelta, piUsdRate, {
+      signed: true,
+      withEstimateTag: true,
+    });
     alerts.push({
       id: "pending_co",
       severity: "high",
       title: pendingCos.length + " Change Order" + (pendingCos.length > 1 ? "s" : "") + " waiting for approval",
-      message: first.coNumber + " (" + sign + "$" + first.priceDelta.toFixed(0) + '): "' + first.description + '". Approve or decline before extra work begins.',
+      message: first.coNumber + " (" + deltaLabel + '): "' + first.description + '". Approve or decline before extra work begins.',
       actionLabel: "Review Change Order",
       actionType: "review_co",
     });
@@ -82,10 +87,16 @@ export function detectScopeDrift(
   }
 
   if (job.scope.allowanceCapUsd > 0 && job.scope.allowanceUsedUsd >= job.scope.allowanceCapUsd) {
+    const usedLabel = formatPiEstimate(job.scope.allowanceUsedUsd, piUsdRate);
+    const capLabel = formatPiEstimate(job.scope.allowanceCapUsd, piUsdRate);
+    const summary =
+      usedLabel === capLabel && usedLabel.includes("unavailable")
+        ? usedLabel
+        : usedLabel + " / " + capLabel + " est. at current rate";
     alerts.push({
       id: "allowance_cap_hit",
       severity: "high",
-      title: "Allowance cap reached ($" + job.scope.allowanceUsedUsd + "/$" + job.scope.allowanceCapUsd + ")",
+      title: "Allowance cap reached (" + summary + ")",
       message: "Materials allowance is maxed out. Require a signed Change Order before any additional allowance spend.",
       actionLabel: "Send Change Order",
       actionType: "draft_co",
@@ -93,11 +104,17 @@ export function detectScopeDrift(
   }
 
   if (totals.growthPercent >= 15) {
+    const baseLabel = formatPiEstimate(totals.baseTotal, piUsdRate);
+    const lockedLabel = formatPiEstimate(totals.lockedTotal, piUsdRate);
+    const summary =
+      baseLabel === lockedLabel && baseLabel.includes("unavailable")
+        ? "Pi estimate unavailable"
+        : "Original " + baseLabel + " -> Locked " + lockedLabel + " (est. at current rate)";
     alerts.push({
       id: "total_growth",
       severity: "medium",
       title: "Locked total grew +" + totals.growthPercent + "% via Change Orders",
-      message: "Original $" + totals.baseTotal.toFixed(0) + " -> Locked $" + totals.lockedTotal.toFixed(0) + ". Export an updated Scope & Evidence PDF for both parties.",
+      message: summary + ". Export an updated Scope & Evidence PDF for both parties.",
       actionLabel: "Export Evidence Pack",
       actionType: "export_pdf",
     });

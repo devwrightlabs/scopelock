@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote } from "../../shared/types.ts";
 import { computeLockedTotal } from "../../shared/driftDetector.ts";
+import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
 
 interface ChangeOrderShieldProps {
@@ -9,6 +10,7 @@ interface ChangeOrderShieldProps {
   links: ContractorLink[];
   changeOrders: ChangeOrder[];
   driftAlerts: DriftAlert[];
+  piUsdRate: number | null;
   latestShareUrl: string | null;
   onCreateLink: (label: string) => Promise<void>;
   onRevokeLink: (linkId: string) => Promise<void>;
@@ -30,6 +32,7 @@ export function ChangeOrderShield({
   links,
   changeOrders,
   driftAlerts,
+  piUsdRate,
   latestShareUrl,
   onCreateLink,
   onRevokeLink,
@@ -91,19 +94,19 @@ export function ChangeOrderShield({
       <div className="card-dark stack" style={{ gap: 8 }}>
         <div className="row-between">
           <span style={{ fontSize: 12, color: "#94a3b8", textTransform: "uppercase", fontWeight: 700 }}>
-            Locked Project Total
+            Locked Project Total (est. at current rate)
           </span>
           <span className="badge badge-ok">Scope v{job.scopeVersion}</span>
         </div>
         <div style={{ fontSize: 28, fontWeight: 800 }} data-testid="locked-project-total">
-          {"$" + totals.lockedTotal.toFixed(2)}
+          {formatPiEstimate(totals.lockedTotal, piUsdRate)}
         </div>
         <div className="row" style={{ gap: 12, fontSize: 12.5, color: "#cbd5e1" }}>
-          <span>Base: {"$" + totals.baseTotal.toFixed(0)}</span>
-          <span>Approved COs: {(totals.approvedDelta >= 0 ? "+" : "") + "$" + totals.approvedDelta.toFixed(0)}</span>
+          <span>Base: {formatPiEstimate(totals.baseTotal, piUsdRate)}</span>
+          <span>Approved COs: {formatPiEstimate(totals.approvedDelta, piUsdRate, { signed: true })}</span>
           {totals.pendingDelta !== 0 && (
             <span style={{ color: "#fbbf24" }}>
-              Pending: {(totals.pendingDelta >= 0 ? "+" : "") + "$" + totals.pendingDelta.toFixed(0)}
+              Pending: {formatPiEstimate(totals.pendingDelta, piUsdRate, { signed: true })}
             </span>
           )}
         </div>
@@ -223,8 +226,9 @@ export function ChangeOrderShield({
             </div>
             <div className="grid-2">
               <div className="field">
-                <label htmlFor="co-price">Price Delta ($)</label>
+                <label htmlFor="co-price">Price Delta (USD reference)</label>
                 <input id="co-price" className="input" type="number" step="0.01" value={delta} onChange={(e) => setDelta(e.target.value)} placeholder="185" />
+                <div className="tiny">{delta.trim() ? "Est.: " + formatPiEstimate(Number(delta), piUsdRate, { signed: true, withEstimateTag: true }) : piEstimateRateNotice(piUsdRate)}</div>
               </div>
               <div className="field">
                 <label htmlFor="co-time">Timeline Impact</label>
@@ -257,7 +261,7 @@ export function ChangeOrderShield({
             >
               <div className="row-between">
                 <strong>
-                  {co.coNumber} • {(co.priceDelta >= 0 ? "+" : "") + "$" + co.priceDelta.toFixed(2)}
+                  {co.coNumber} • {formatPiEstimate(co.priceDelta, piUsdRate, { signed: true, withEstimateTag: true })}
                 </strong>
                 <span
                   className={

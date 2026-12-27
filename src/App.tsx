@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Job, JobBundle, JobCategory, JobDomain, User } from "../shared/types.ts";
-import { DEFAULT_PI_USD_RATE } from "../shared/pegpay.ts";
 import { detectScopeDrift } from "../shared/driftDetector.ts";
 import { api } from "./lib/api.ts";
 import { authenticateWithPiSdk, initPiSdk, isPiBrowserEnvironment } from "./lib/pi.ts";
@@ -28,7 +27,7 @@ export function App() {
   const [bootLoading, setBootLoading] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [localSandboxAuth, setLocalSandboxAuth] = useState(false);
-  const [piUsdRate, setPiUsdRate] = useState(DEFAULT_PI_USD_RATE);
+  const [piUsdRate, setPiUsdRate] = useState<number>(0);
   const [signingIn, setSigningIn] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -93,7 +92,7 @@ export function App() {
           api.getPegPayQuote().catch(() => null),
         ]);
         setLocalSandboxAuth(Boolean(health.localSandboxAuth));
-        if (pp?.piUsdRate) setPiUsdRate(pp.piUsdRate);
+        if (typeof pp?.piUsdRate === "number" && Number.isFinite(pp.piUsdRate) && pp.piUsdRate > 0) setPiUsdRate(pp.piUsdRate);
         if (me.user) {
           setUser(me.user);
         }
@@ -159,7 +158,7 @@ export function App() {
 
   // Zero-login Contractor Portal View
   if (contractorToken) {
-    return <ContractorPortal token={contractorToken} onBackToApp={backFromContractorPortal} />;
+    return <ContractorPortal token={contractorToken} piUsdRate={piUsdRate > 0 ? piUsdRate : null} onBackToApp={backFromContractorPortal} />;
   }
 
   return (
@@ -279,7 +278,8 @@ export function App() {
                   bundle.job,
                   winningQuote,
                   bundle.changeOrders,
-                  bundle.punchItems
+                  bundle.punchItems,
+                  piUsdRate > 0 ? piUsdRate : null
                 );
 
                 if (activeTab === "xray") {
@@ -287,6 +287,7 @@ export function App() {
                     <QuoteXRay
                       job={bundle.job}
                       quotes={bundle.quotes}
+                      piUsdRate={piUsdRate > 0 ? piUsdRate : null}
                       onAddQuote={async (p) => {
                         await api.addQuote(bundle.job.id, p);
                         await refreshBundle(bundle.job.id);
@@ -312,6 +313,7 @@ export function App() {
                       quotes={bundle.quotes}
                       scopeVersions={bundle.scopeVersions}
                       ownerUsername={user.username}
+                      piUsdRate={piUsdRate > 0 ? piUsdRate : null}
                       onUpdateQuote={async (qid, patch) => {
                         await api.updateQuote(bundle.job.id, qid, patch);
                         await refreshBundle(bundle.job.id);
@@ -338,6 +340,7 @@ export function App() {
                       links={bundle.contractorLinks}
                       changeOrders={bundle.changeOrders}
                       driftAlerts={driftAlerts}
+                      piUsdRate={piUsdRate > 0 ? piUsdRate : null}
                       latestShareUrl={latestShareUrl}
                       onCreateLink={async (lbl) => {
                         const res = await api.createContractorLink(bundle.job.id, lbl);
@@ -371,6 +374,7 @@ export function App() {
                   return (
                     <ProgressPunch
                       bundle={bundle}
+                      piUsdRate={piUsdRate > 0 ? piUsdRate : null}
                       onAddPhoto={async (p) => {
                         await api.addPhoto(bundle.job.id, p);
                         await refreshBundle(bundle.job.id);
