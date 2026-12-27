@@ -67,6 +67,24 @@ export interface ScopeLockRepo {
    * would leave the project total below zero once that quote is gone.
    */
   deleteQuoteUnlessNegativeCredit(quoteId: string, jobId: string): Promise<"deleted" | "blocked" | "missing">;
+  /**
+   * Change the recorded winning quote (or clear it) only when the resulting project total
+   * (new winning quote, or 0 when cleared, plus approved change orders) would not be negative.
+   * The check and the write happen in one conditional update.
+   */
+  setWinningQuoteUnlessNegative(
+    jobId: string,
+    winningQuoteId: string | null,
+    updatedAt: string
+  ): Promise<"applied" | "missing_quote" | "would_go_negative">;
+  /** Update only the job's title, property, and status. Never writes winning_quote_id or scope fields. */
+  updateJobDetails(
+    jobId: string,
+    fields: { title?: string; propertyOrVehicle?: string; status?: Job["status"] },
+    updatedAt: string
+  ): Promise<void>;
+  /** Move a job from locked to in_progress, touching only the status. Leaves the winner and every other field as stored. */
+  markLockedJobInProgress(jobId: string, updatedAt: string): Promise<void>;
 
   listPhotos(jobId: string): Promise<ProgressPhoto[]>;
   createPhoto(photo: ProgressPhoto): Promise<ProgressPhoto>;
@@ -550,6 +568,70 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
     return co;
   }
 
+  async setWinningQuoteUnlessNegative(
+    jobId: string,
+    winningQuoteId: string | null,
+    updatedAt: string
+  ): Promise<"applied" | "missing_quote" | "would_go_negative"> {
+    if (winningQuoteId !== null) {
+      const quote = await this.getQuote(winningQuoteId);
+      if (!quote || quote.jobId !== jobId) return "missing_quote";
+    }
+    const res = await this.db
+      .prepare(
+        `UPDATE jobs
+         SET winning_quote_id = ?, updated_at = ?
+         WHERE id = ?
+           AND (
+             ? IS NULL
+             OR EXISTS (SELECT 1 FROM quotes WHERE quotes.id = ? AND quotes.job_id = jobs.id)
+           )
+           AND ROUND(
+             COALESCE((
+               SELECT q.total_amount FROM quotes q
+               WHERE q.id = ? AND q.job_id = jobs.id
+             ), 0)
+             + COALESCE((
+               SELECT SUM(c.price_delta) FROM change_orders c
+               WHERE c.job_id = jobs.id AND c.status = 'approved'
+             ), 0)
+           , 2) >= 0`
+      )
+      .bind(winningQuoteId, updatedAt, jobId, winningQuoteId, winningQuoteId, winningQuoteId)
+      .run();
+    if (res.meta?.changes) return "applied";
+    if (winningQuoteId !== null) {
+      const quote = await this.getQuote(winningQuoteId);
+      if (!quote || quote.jobId !== jobId) return "missing_quote";
+    }
+    return "would_go_negative";
+  }
+
+  async updateJobDetails(
+    jobId: string,
+    fields: { title?: string; propertyOrVehicle?: string; status?: Job["status"] },
+    updatedAt: string
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE jobs SET
+           title = COALESCE(?, title),
+           property_or_vehicle = COALESCE(?, property_or_vehicle),
+           status = COALESCE(?, status),
+           updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(fields.title ?? null, fields.propertyOrVehicle ?? null, fields.status ?? null, updatedAt, jobId)
+      .run();
+  }
+
+  async markLockedJobInProgress(jobId: string, updatedAt: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE jobs SET status = 'in_progress', updated_at = ? WHERE id = ? AND status = 'locked'")
+      .bind(updatedAt, jobId)
+      .run();
+  }
+
   async updateChangeOrder(co: ChangeOrder): Promise<void> {
     await this.db
       .prepare("UPDATE change_orders SET status=?, decision_note=?, decided_at=? WHERE id=?")
@@ -956,6 +1038,49 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
   }
   async updateChangeOrder(co: ChangeOrder): Promise<void> {
     this.changeOrders.set(co.id, structuredClone(co));
+  }
+
+  async setWinningQuoteUnlessNegative(
+    jobId: string,
+    winningQuoteId: string | null,
+    updatedAt: string
+  ): Promise<"applied" | "missing_quote" | "would_go_negative"> {
+    const job = this.jobs.get(jobId);
+    if (!job) return "would_go_negative";
+    let base = 0;
+    if (winningQuoteId !== null) {
+      const quote = this.quotes.get(winningQuoteId);
+      if (!quote || quote.jobId !== jobId) return "missing_quote";
+      base = quote.totalAmount;
+    }
+    let approved = 0;
+    for (const other of this.changeOrders.values()) {
+      if (other.jobId === jobId && other.status === "approved") approved += other.priceDelta;
+    }
+    if (Math.round((base + approved) * 100) / 100 < 0) return "would_go_negative";
+    job.winningQuoteId = winningQuoteId;
+    job.updatedAt = updatedAt;
+    return "applied";
+  }
+
+  async updateJobDetails(
+    jobId: string,
+    fields: { title?: string; propertyOrVehicle?: string; status?: Job["status"] },
+    updatedAt: string
+  ): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    if (fields.title !== undefined) job.title = fields.title;
+    if (fields.propertyOrVehicle !== undefined) job.propertyOrVehicle = fields.propertyOrVehicle;
+    if (fields.status !== undefined) job.status = fields.status;
+    job.updatedAt = updatedAt;
+  }
+
+  async markLockedJobInProgress(jobId: string, updatedAt: string): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.status !== "locked") return;
+    job.status = "in_progress";
+    job.updatedAt = updatedAt;
   }
 
   async decideChangeOrderIfPending(

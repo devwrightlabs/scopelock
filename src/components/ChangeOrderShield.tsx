@@ -54,10 +54,11 @@ export function ChangeOrderShield({
   onOpenSharePath,
   onNotify,
 }: ChangeOrderShieldProps) {
-  const totals = computeLockedTotal(winningQuote, changeOrders);
   const creditCheckTotal = currentProjectTotal(job, quotes, changeOrders);
   const scopeLocked = isScopeLockedForTotals(job, quotes, changeOrders);
   const recordedWinningQuote = selectedWinningQuote(job, quotes);
+  // Summary amount uses only the recorded winning quote, never the first quote as a fallback.
+  const totals = computeLockedTotal(recordedWinningQuote, changeOrders);
   const totalSummaryLabel = projectTotalSummaryLabel(scopeLocked, Boolean(recordedWinningQuote));
   const [linkLabel, setLinkLabel] = useState(winningQuote?.contractorName || "Contractor");
   const [showDraft, setShowDraft] = useState(false);
