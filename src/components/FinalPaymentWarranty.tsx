@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
 import {
   formatPiAmount,
+  isValidIsoDate,
+  parseWarrantyRecord,
   paymentReleaseCheck,
   sanitizeCallbackNote,
   warrantyStatus,
@@ -35,15 +37,25 @@ export function FinalPaymentWarranty({
     try {
       const raw = localStorage.getItem(key);
       if (raw) {
-        const parsed = JSON.parse(raw) as WarrantyRecord;
-        setRecord(parsed);
-        setCompletedOn(parsed.completedOn || "");
-        setMonths(String(parsed.warrantyMonths || 12));
+        const parsed = parseWarrantyRecord(JSON.parse(raw));
+        if (parsed) {
+          setRecord(parsed);
+          setCompletedOn(parsed.completedOn);
+          setMonths(String(parsed.warrantyMonths));
+        } else {
+          setRecord(null);
+          setCompletedOn("");
+          setMonths("12");
+        }
       } else {
         setRecord(null);
+        setCompletedOn("");
+        setMonths("12");
       }
     } catch {
       setRecord(null);
+      setCompletedOn("");
+      setMonths("12");
     }
     setLoaded(true);
   }, [key]);
@@ -60,8 +72,8 @@ export function FinalPaymentWarranty({
   function saveWarranty(e: React.FormEvent) {
     e.preventDefault();
     const warrantyMonths = Number(months);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(completedOn)) {
-      setError("Enter the completion date.");
+    if (!isValidIsoDate(completedOn)) {
+      setError("Enter a valid calendar completion date (YYYY-MM-DD).");
       return;
     }
     if (!Number.isFinite(warrantyMonths) || warrantyMonths < 1 || warrantyMonths > 120) {
@@ -71,7 +83,7 @@ export function FinalPaymentWarranty({
     setError("");
     persist({
       completedOn,
-      warrantyMonths,
+      warrantyMonths: Math.round(warrantyMonths),
       callbacks: record?.callbacks ?? [],
     });
   }
@@ -96,6 +108,12 @@ export function FinalPaymentWarranty({
   }
 
   const warranty = warrantyStatus(record, todayIso());
+  const statusAlertClass =
+    check.stage === "quoting"
+      ? "alert alert-info"
+      : check.ready
+        ? "alert alert-ok"
+        : "alert alert-medium";
 
   return (
     <div className="stack" data-testid="final-payment-warranty">
@@ -106,34 +124,44 @@ export function FinalPaymentWarranty({
           The expensive mistake is paying the balance while punch items or surprise change orders are still open.
           This check tells you what is still unresolved and suggests a holdback in Pi.
         </p>
-        <div className={check.ready ? "alert alert-ok" : "alert alert-medium"} role="status">
+        <div className={statusAlertClass} role="status" data-testid="release-check-status">
           <strong>{check.headline}</strong>
           <div>{check.detail}</div>
         </div>
-        {check.lockedTotalUsd > 0 && (
-          <dl className="stack" style={{ margin: 0 }}>
+        {check.isLocked && check.lockedTotalUsd > 0 && (
+          <dl className="stack" style={{ margin: 0 }} data-testid="release-check-totals">
             <div className="row-between">
-              <dt>Locked job total</dt>
+              <dt>Locked job total (est.)</dt>
               <dd style={{ margin: 0 }}>{formatPiAmount(check.lockedTotalUsd, piUsdRate)}</dd>
             </div>
             <div className="row-between">
-              <dt>Suggested holdback</dt>
+              <dt>Confirmed paid milestones (est.)</dt>
+              <dd style={{ margin: 0 }}>{formatPiAmount(check.confirmedPaidUsd, piUsdRate)}</dd>
+            </div>
+            <div className="row-between">
+              <dt>Remaining balance (est.)</dt>
+              <dd style={{ margin: 0 }}>{formatPiAmount(check.remainingUsd, piUsdRate)}</dd>
+            </div>
+            <div className="row-between">
+              <dt>Suggested holdback (est.)</dt>
               <dd style={{ margin: 0 }}>{formatPiAmount(check.holdbackUsd, piUsdRate)}</dd>
             </div>
             <div className="row-between">
-              <dt>Safe to release now</dt>
-              <dd style={{ margin: 0 }}>{formatPiAmount(check.releasableUsd, piUsdRate)}</dd>
+              <dt>Suggested release amount (est.)</dt>
+              <dd style={{ margin: 0 }} data-testid="suggested-release-amount">
+                {formatPiAmount(check.suggestedReleaseUsd, piUsdRate)}
+              </dd>
             </div>
           </dl>
         )}
-        {check.openPunch.length > 0 && (
+        {check.isLocked && check.openPunch.length > 0 && (
           <ul>
             {check.openPunch.map((item) => (
               <li key={item.id}>Open punch: {item.title}</li>
             ))}
           </ul>
         )}
-        {check.pendingOrders.length > 0 && (
+        {check.isLocked && check.pendingOrders.length > 0 && (
           <ul>
             {check.pendingOrders.map((co) => (
               <li key={co.id}>Pending change order {co.coNumber}: {co.description}</li>
@@ -141,8 +169,8 @@ export function FinalPaymentWarranty({
           </ul>
         )}
         <p className="tiny">
-          This is a planning check on this device. It does not move Pi and does not change the job record.
-          Pay the contractor directly, non-custodial.
+          This is a planning check on this device. Pi figures are estimates at the current PegPay rate. It does not move Pi
+          and does not change the job record. Pay the contractor directly, non-custodial.
         </p>
       </section>
 
@@ -165,6 +193,7 @@ export function FinalPaymentWarranty({
                   : "alert alert-info"
             }
             role="status"
+            data-testid="warranty-status"
           >
             <strong>{warranty.headline}</strong>
             <div>{warranty.detail}</div>
