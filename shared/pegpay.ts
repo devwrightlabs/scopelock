@@ -59,9 +59,9 @@ export function usdToPi(usdAmount: number, piUsdRate = DEFAULT_PI_USD_RATE): num
 }
 
 export function formatPiOnly(usdAmount: number, piUsdRate = DEFAULT_PI_USD_RATE): string {
-  if (usdAmount <= 0) return "0 π";
+  if (usdAmount <= 0) return "0 Pi";
   const pi = usdToPi(usdAmount, piUsdRate);
-  return pi.toFixed(2) + " π";
+  return pi.toFixed(2) + " Pi";
 }
 
 export interface DirectPaymentRequestCard {
@@ -93,7 +93,7 @@ export function buildDirectPaymentRequestCard(params: {
   return {
     contractorPiUsername: "@" + cleanHandle,
     piAmount,
-    piFormatted: piAmount.toFixed(2) + " π",
+    piFormatted: piAmount.toFixed(2) + " Pi",
     memo,
     piPayUri,
     custodyNotice:

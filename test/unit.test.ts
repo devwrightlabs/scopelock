@@ -159,8 +159,8 @@ describe("Proactive Scope-Drift Alerts & Locked Totals", () => {
 describe("PegPay Non-Custodial Helpers", () => {
   it("converts USD to Pi-only display and builds zero-custody direct payment-request cards", () => {
     expect(usdToPi(2.99, 0.05711)).toBeCloseTo(52.36, 1);
-    expect(formatPiOnly(2.99, 0.05711)).toBe("52.36 π");
-    expect(formatPiOnly(0)).toBe("0 π");
+    expect(formatPiOnly(2.99, 0.05711)).toBe("52.36 Pi");
+    expect(formatPiOnly(0)).toBe("0 Pi");
 
     const card = buildDirectPaymentRequestCard({
       contractorPiUsername: "@harborline_mech",

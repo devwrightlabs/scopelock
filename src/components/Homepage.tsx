@@ -53,7 +53,7 @@ export function Homepage({
           {signingIn ? "Signing in with Pi..." : "Sign in with Pi"}
         </button>
 
-        <div style={{ fontSize: 11.5, color: "#94a3b8", textAlign: "center" }}>
+        <div style={{ fontSize: 12, color: "#94a3b8", textAlign: "center" }}>
           {localSandboxAuth
             ? "Pi Browser verified via /v2/me • Local sandbox mode ready"
             : "Verified Pi Browser sign-in • Zero email or password required"}
