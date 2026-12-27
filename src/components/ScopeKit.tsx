@@ -104,6 +104,8 @@ export function ScopeKit({
       };
       await onUpdateScope(next);
       onNotify("Saved Scope v" + (job.scopeVersion + 1) + " with fresh SHA-256 hash.");
+    } catch {
+      // The parent shows the error (for example, the scope changed since this page was loaded).
     } finally {
       setBusy(false);
     }

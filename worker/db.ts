@@ -105,8 +105,10 @@ export interface ScopeLockRepo {
   saveScopeRevision(
     jobId: string,
     revision: { scope: ScopeDefinition; scopeVersion: number; scopeHash: string },
-    updatedAt: string
-  ): Promise<void>;
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string },
+    versionRecord: ScopeVersionRecord
+  ): Promise<"saved" | "stale">;
   /**
    * Record one party's scope signature, touching only that party's signature columns and the status.
    * Locking is decided from the stored row:
@@ -119,8 +121,9 @@ export interface ScopeLockRepo {
     role: "owner" | "contractor",
     signerName: string,
     signedAt: string,
-    lockRule: "both_signed_while_quoting" | "owner_signed"
-  ): Promise<void>;
+    lockRule: "both_signed_while_quoting" | "owner_signed",
+    expected: { scopeVersion: number; scopeHash: string }
+  ): Promise<"recorded" | "stale">;
   /** Copy the stored job signatures onto a scope version record, so a stale copy cannot restore an old signature. */
   syncScopeVersionSignaturesFromJob(jobId: string, version: number): Promise<void>;
 
@@ -699,24 +702,56 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
   async saveScopeRevision(
     jobId: string,
     revision: { scope: ScopeDefinition; scopeVersion: number; scopeHash: string },
-    updatedAt: string
-  ): Promise<void> {
-    await this.db
-      .prepare(
-        `UPDATE jobs SET
-           scope_json = ?,
-           scope_version = ?,
-           scope_hash = ?,
-           owner_signed_name = NULL,
-           owner_signed_at = NULL,
-           contractor_signed_name = NULL,
-           contractor_signed_at = NULL,
-           status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
-           updated_at = ?
-         WHERE id = ?`
-      )
-      .bind(JSON.stringify(revision.scope), revision.scopeVersion, revision.scopeHash, updatedAt, jobId)
-      .run();
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string },
+    versionRecord: ScopeVersionRecord
+  ): Promise<"saved" | "stale"> {
+    // Only save when the stored scope is still the version and hash the editor loaded,
+    // so two concurrent edits cannot both create the same next version number.
+    // The job update and the new history record are written in one D1 batch (atomic).
+    const results = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE jobs SET
+             scope_json = ?,
+             scope_version = ?,
+             scope_hash = ?,
+             owner_signed_name = NULL,
+             owner_signed_at = NULL,
+             contractor_signed_name = NULL,
+             contractor_signed_at = NULL,
+             status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
+             updated_at = ?
+           WHERE id = ? AND scope_version = ? AND scope_hash = ?`
+        )
+        .bind(
+          JSON.stringify(revision.scope),
+          revision.scopeVersion,
+          revision.scopeHash,
+          updatedAt,
+          jobId,
+          expected.scopeVersion,
+          expected.scopeHash
+        ),
+      this.db
+        .prepare(
+          `INSERT INTO scope_versions (id, job_id, version, scope_json, scope_hash, owner_signed_name, owner_signed_at, contractor_signed_name, contractor_signed_at, created_at)
+           SELECT ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?
+           WHERE EXISTS (SELECT 1 FROM jobs WHERE id = ? AND scope_version = ? AND scope_hash = ?)`
+        )
+        .bind(
+          versionRecord.id,
+          jobId,
+          revision.scopeVersion,
+          JSON.stringify(revision.scope),
+          revision.scopeHash,
+          versionRecord.createdAt,
+          jobId,
+          revision.scopeVersion,
+          revision.scopeHash
+        ),
+    ]);
+    return (results[0]?.meta?.changes ?? 0) > 0 ? "saved" : "stale";
   }
 
   async recordScopeSignature(
@@ -724,20 +759,37 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
     role: "owner" | "contractor",
     signerName: string,
     signedAt: string,
-    lockRule: "both_signed_while_quoting" | "owner_signed"
-  ): Promise<void> {
+    lockRule: "both_signed_while_quoting" | "owner_signed",
+    expected: { scopeVersion: number; scopeHash: string }
+  ): Promise<"recorded" | "stale"> {
     const own = role === "owner" ? "owner" : "contractor";
     const other = role === "owner" ? "contractor" : "owner";
     const statusExpr =
       lockRule === "owner_signed"
         ? "CASE WHEN owner_signed_name IS NOT NULL AND owner_signed_name != '' THEN 'locked' ELSE status END"
         : "CASE WHEN status = 'quoting' AND " + other + "_signed_name IS NOT NULL AND " + other + "_signed_name != '' THEN 'locked' ELSE status END";
-    await this.db
-      .prepare(
-        "UPDATE jobs SET " + own + "_signed_name = ?, " + own + "_signed_at = ?, status = " + statusExpr + ", updated_at = ? WHERE id = ?"
-      )
-      .bind(signerName, signedAt, signedAt, jobId)
-      .run();
+    // Record the signature only while the stored scope is still the version and hash the signer saw,
+    // and copy the stored signatures onto that same version's history record in the same D1 batch (atomic).
+    const results = await this.db.batch([
+      this.db
+        .prepare(
+          "UPDATE jobs SET " + own + "_signed_name = ?, " + own + "_signed_at = ?, status = " + statusExpr +
+            ", updated_at = ? WHERE id = ? AND scope_version = ? AND scope_hash = ?"
+        )
+        .bind(signerName, signedAt, signedAt, jobId, expected.scopeVersion, expected.scopeHash),
+      this.db
+        .prepare(
+          `UPDATE scope_versions SET
+             owner_signed_name = (SELECT owner_signed_name FROM jobs WHERE jobs.id = scope_versions.job_id),
+             owner_signed_at = (SELECT owner_signed_at FROM jobs WHERE jobs.id = scope_versions.job_id),
+             contractor_signed_name = (SELECT contractor_signed_name FROM jobs WHERE jobs.id = scope_versions.job_id),
+             contractor_signed_at = (SELECT contractor_signed_at FROM jobs WHERE jobs.id = scope_versions.job_id)
+           WHERE job_id = ? AND version = ? AND scope_hash = ?
+             AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND scope_version = ? AND scope_hash = ?)`
+        )
+        .bind(jobId, expected.scopeVersion, expected.scopeHash, jobId, expected.scopeVersion, expected.scopeHash),
+    ]);
+    return (results[0]?.meta?.changes ?? 0) > 0 ? "recorded" : "stale";
   }
 
   async syncScopeVersionSignaturesFromJob(jobId: string, version: number): Promise<void> {
@@ -1231,10 +1283,12 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
   async saveScopeRevision(
     jobId: string,
     revision: { scope: ScopeDefinition; scopeVersion: number; scopeHash: string },
-    updatedAt: string
-  ): Promise<void> {
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string },
+    versionRecord: ScopeVersionRecord
+  ): Promise<"saved" | "stale"> {
     const job = this.jobs.get(jobId);
-    if (!job) return;
+    if (!job || job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash) return "stale";
     job.scope = structuredClone(revision.scope);
     job.scopeVersion = revision.scopeVersion;
     job.scopeHash = revision.scopeHash;
@@ -1244,6 +1298,8 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
     job.contractorSignedAt = null;
     if (job.status === "locked") job.status = "quoting";
     job.updatedAt = updatedAt;
+    await this.addScopeVersion({ ...versionRecord, jobId, version: revision.scopeVersion, scope: revision.scope, scopeHash: revision.scopeHash });
+    return "saved";
   }
 
   async recordScopeSignature(
@@ -1251,10 +1307,11 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
     role: "owner" | "contractor",
     signerName: string,
     signedAt: string,
-    lockRule: "both_signed_while_quoting" | "owner_signed"
-  ): Promise<void> {
+    lockRule: "both_signed_while_quoting" | "owner_signed",
+    expected: { scopeVersion: number; scopeHash: string }
+  ): Promise<"recorded" | "stale"> {
     const job = this.jobs.get(jobId);
-    if (!job) return;
+    if (!job || job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash) return "stale";
     if (role === "owner") {
       job.ownerSignedName = signerName;
       job.ownerSignedAt = signedAt;
@@ -1268,6 +1325,8 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
       job.status = "locked";
     }
     job.updatedAt = signedAt;
+    await this.syncScopeVersionSignaturesFromJob(jobId, expected.scopeVersion);
+    return "recorded";
   }
 
   async syncScopeVersionSignaturesFromJob(jobId: string, version: number): Promise<void> {

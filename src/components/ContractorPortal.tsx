@@ -61,11 +61,17 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
     if (!proposerName.trim()) return;
     setSubmitting(true);
     try {
-      const res = await api.contractorSignScope(token, proposerName.trim());
+      const res = await api.contractorSignScope(token, proposerName.trim(), {
+        scopeVersion: job?.scopeVersion ?? 0,
+        scopeHash: job?.scopeHash ?? "",
+      });
       setJob(res.job);
       setNotice("Scope v" + res.job.scopeVersion + " co-signed and timestamped!");
     } catch (e) {
       setError((e as Error).message);
+      // Reload so the contractor reviews the latest scope if it changed since this page was opened.
+      const fresh = await api.getContractorPortal(token).catch(() => null);
+      if (fresh) setJob(fresh.job);
     } finally {
       setSubmitting(false);
     }
