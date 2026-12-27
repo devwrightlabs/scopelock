@@ -38,7 +38,7 @@ export function formatPiEstimate(
 
 export function piEstimateRateNotice(piUsdRate: number | null | undefined): string {
   if (!isValidPiUsdRate(piUsdRate)) {
-    return "Pi estimate unavailable (current PegPay Pi/USD rate is unavailable).";
+    return "Pi estimate unavailable (current PegPay rate is unavailable)";
   }
   return "Pi amounts are estimates at the current PegPay rate";
 }

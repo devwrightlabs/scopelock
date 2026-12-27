@@ -1,14 +1,22 @@
 import { useState } from "react";
-import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote } from "../../shared/types.ts";
+import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote, ScopeVersionRecord } from "../../shared/types.ts";
+import { ChangeRequestComparisonPanel } from "./ChangeRequestComparison.tsx";
 import { computeLockedTotal } from "../../shared/driftDetector.ts";
+import {
+  CREDIT_EXCEEDS_TOTAL_MESSAGE,
+  creditExceedsProjectTotal,
+  currentProjectTotal,
+} from "../../shared/changeRequestComparison.ts";
 import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
 
 interface ChangeOrderShieldProps {
   job: Job;
   winningQuote?: Quote;
+  quotes: Quote[];
   links: ContractorLink[];
   changeOrders: ChangeOrder[];
+  scopeVersions: ScopeVersionRecord[];
   driftAlerts: DriftAlert[];
   piUsdRate: number | null;
   latestShareUrl: string | null;
@@ -29,8 +37,10 @@ interface ChangeOrderShieldProps {
 export function ChangeOrderShield({
   job,
   winningQuote,
+  quotes,
   links,
   changeOrders,
+  scopeVersions,
   driftAlerts,
   piUsdRate,
   latestShareUrl,
@@ -42,6 +52,7 @@ export function ChangeOrderShield({
   onNotify,
 }: ChangeOrderShieldProps) {
   const totals = computeLockedTotal(winningQuote, changeOrders);
+  const creditCheckTotal = currentProjectTotal(job, quotes, changeOrders);
   const [linkLabel, setLinkLabel] = useState(winningQuote?.contractorName || "Contractor");
   const [showDraft, setShowDraft] = useState(false);
   const [desc, setDesc] = useState("");
@@ -205,6 +216,14 @@ export function ChangeOrderShield({
         )}
       </div>
 
+      <ChangeRequestComparisonPanel
+        job={job}
+        quotes={quotes}
+        changeOrders={changeOrders}
+        scopeVersions={scopeVersions}
+        piUsdRate={piUsdRate}
+      />
+
       {/* Change Orders List & Owner Approve/Decline */}
       <div className="card stack">
         <div className="row-between">
@@ -280,11 +299,18 @@ export function ChangeOrderShield({
               {co.photoDataUrl && <img src={co.photoDataUrl} alt={co.coNumber + " proof"} className="photo-thumb" />}
               {co.photoHash && <div className="mono tiny">Photo SHA-256: {co.photoHash.slice(0, 24)}...</div>}
 
+              {co.status === "pending" && creditExceedsProjectTotal(co.priceDelta, creditCheckTotal) && (
+                <div className="alert alert-high" role="alert" data-testid={"credit-exceeds-" + co.coNumber}>
+                  <strong>Credit exceeds the current total</strong>
+                  <span style={{ fontSize: 13 }}>{CREDIT_EXCEEDS_TOTAL_MESSAGE}</span>
+                </div>
+              )}
               {co.status === "pending" ? (
                 <div className="grid-2" style={{ marginTop: 4 }}>
                   <button
                     type="button"
                     className="btn btn-success"
+                    disabled={creditExceedsProjectTotal(co.priceDelta, creditCheckTotal)}
                     onClick={() => onDecideChangeOrder(co.id, "approved", "Approved before extra work started")}
                     data-testid={"approve-co-" + co.coNumber}
                   >
