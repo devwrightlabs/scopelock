@@ -5,6 +5,7 @@ import {
   currentProjectTotal,
   findScopeMatches,
   isScopeLockedForTotals,
+  projectTotalSummaryLabel,
 } from "../shared/changeRequestComparison.ts";
 import { createDefaultScope } from "../shared/quoteParser.ts";
 import { formatPiEstimate } from "../shared/currencyDisplay.ts";
@@ -164,5 +165,20 @@ describe("change-request comparison", () => {
     expect(withRate).toBe("24000.00 Pi");
     expect(withRate).not.toContain("$");
     expect(formatPiEstimate(c.totalIfApproved, null)).toBe("Pi estimate unavailable");
+  });
+
+  it("treats a locked job whose total is exactly 0 as locked", () => {
+    const zeroQuote = { id: "q1", totalAmount: 0 } as Quote;
+    expect(isScopeLockedForTotals(makeJob(), [zeroQuote], [])).toBe(true);
+    const creditedToZero = [co({ id: "a", status: "approved", priceDelta: -1000 })];
+    expect(isScopeLockedForTotals(makeJob(), [quote], creditedToZero)).toBe(true);
+    const negative = [co({ id: "a", status: "approved", priceDelta: -1001 })];
+    expect(isScopeLockedForTotals(makeJob(), [quote], negative)).toBe(false);
+  });
+
+  it("labels the summary total the same way as the comparison panel", () => {
+    expect(projectTotalSummaryLabel(true, true)).toBe("Locked total now");
+    expect(projectTotalSummaryLabel(false, true)).toBe("Unlocked quote total now");
+    expect(projectTotalSummaryLabel(false, false)).toBe("Scope not locked yet");
   });
 });

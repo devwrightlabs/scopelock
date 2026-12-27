@@ -93,7 +93,7 @@ export function selectedWinningQuote(job: Pick<Job, "winningQuoteId">, quotes: Q
 
 /**
  * Same locked-state check as Final Pay: the job status is locked/in progress/completed,
- * a winning quote is recorded, and the locked total is above zero.
+ * a winning quote is recorded, and the locked total is zero or above.
  */
 export function isScopeLockedForTotals(
   job: Pick<Job, "status" | "winningQuoteId">,
@@ -103,13 +103,21 @@ export function isScopeLockedForTotals(
   if (!isJobLocked(job)) return false;
   const winning = selectedWinningQuote(job, quotes);
   if (!winning) return false;
-  return computeLockedTotal(winning, changeOrders).lockedTotal > 0;
+  return computeLockedTotal(winning, changeOrders).lockedTotal >= 0;
 }
 
 /**
  * Current project total used to decide whether a credit is too large:
  * the recorded winning quote plus approved change orders (0 when no winning bid is recorded).
  */
+
+/** Summary-card label that matches the comparison panel for the same lock state. */
+export function projectTotalSummaryLabel(scopeLocked: boolean, hasWinningQuote: boolean): string {
+  if (scopeLocked) return "Locked total now";
+  if (hasWinningQuote) return "Unlocked quote total now";
+  return "Scope not locked yet";
+}
+
 export function currentProjectTotal(
   job: Pick<Job, "winningQuoteId">,
   quotes: Quote[],
