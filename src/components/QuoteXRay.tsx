@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Job, Quote } from "../../shared/types.ts";
+import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import {
   SAMPLE_QUOTES_BY_DOMAIN,
   detectPartsMarkupOutliers,
@@ -11,6 +12,7 @@ import { EmptyState } from "./UiStates.tsx";
 interface QuoteXRayProps {
   job: Job;
   quotes: Quote[];
+  piUsdRate: number | null;
   onAddQuote: (payload: {
     contractorName: string;
     contractorPhone: string;
@@ -27,6 +29,7 @@ interface QuoteXRayProps {
 export function QuoteXRay({
   job,
   quotes,
+  piUsdRate,
   onAddQuote,
   onSelectWinner,
   onDeleteQuote,
@@ -111,6 +114,7 @@ export function QuoteXRay({
           <div>
             <div className="h2" style={{ margin: 0 }}>Multi-Quote X-Ray</div>
             <div className="tiny">Compare 2-5 bids side by side • Auto-flags missing basics &amp; parts markups</div>
+            <div className="tiny" data-testid="currency-rate-notice">{piEstimateRateNotice(piUsdRate)}</div>
           </div>
           <button
             type="button"
@@ -193,7 +197,7 @@ export function QuoteXRay({
             <div className="alert alert-info">
               <strong>Live X-Ray Preview:</strong>
               <span style={{ fontSize: 12.5 }}>
-                Parts: {"$" + livePreview.partsTotal.toFixed(0)} • Labor: {"$" + livePreview.laborTotal.toFixed(0)} • Total: {"$" + livePreview.totalAmount.toFixed(0)} • {livePreview.flags.length} flag{livePreview.flags.length === 1 ? "" : "s"} detected
+                Parts: {formatPiEstimate(livePreview.partsTotal, piUsdRate)} • Labor: {formatPiEstimate(livePreview.laborTotal, piUsdRate)} • Total: {formatPiEstimate(livePreview.totalAmount, piUsdRate, { withEstimateTag: true })} • {livePreview.flags.length} flag{livePreview.flags.length === 1 ? "" : "s"} detected
               </span>
             </div>
           )}
@@ -211,8 +215,8 @@ export function QuoteXRay({
           <strong>Parts Markup Outlier Detected</strong>
           {outliers.map((o) => (
             <div key={o.quoteId} style={{ fontSize: 13 }}>
-              {o.contractorName} quoted <strong>{"$" + o.partsTotal.toFixed(0)}</strong> for parts —{" "}
-              <strong>+{o.markupPercent}% (+{"$" + o.dollarDiff.toFixed(0)})</strong> above peer benchmark ({"$" + o.benchmarkParts.toFixed(0)}).
+              {o.contractorName} quoted <strong>{formatPiEstimate(o.partsTotal, piUsdRate)}</strong> for parts —{" "}
+              <strong>+{o.markupPercent}% ({formatPiEstimate(o.dollarDiff, piUsdRate, { signed: true })})</strong> above peer benchmark ({formatPiEstimate(o.benchmarkParts, piUsdRate, { withEstimateTag: true })}).
             </div>
           ))}
         </div>
@@ -248,7 +252,7 @@ export function QuoteXRay({
                   <tr>
                     <td><strong>Total</strong></td>
                     {quotes.map((q) => (
-                      <td key={q.id}><strong>{"$" + q.totalAmount.toFixed(0)}</strong></td>
+                      <td key={q.id}><strong>{formatPiEstimate(q.totalAmount, piUsdRate)}</strong></td>
                     ))}
                   </tr>
                   <tr>
@@ -257,7 +261,7 @@ export function QuoteXRay({
                       const out = outliers.find((o) => o.quoteId === q.id);
                       return (
                         <td key={q.id}>
-                          {"$" + q.partsTotal.toFixed(0)}
+                          {formatPiEstimate(q.partsTotal, piUsdRate)}
                           {out && (
                             <div style={{ marginTop: 3 }}>
                               <span className="badge badge-high">+{out.markupPercent}% markup</span>
@@ -270,7 +274,7 @@ export function QuoteXRay({
                   <tr>
                     <td>Labor</td>
                     {quotes.map((q) => (
-                      <td key={q.id}>{"$" + q.laborTotal.toFixed(0)}</td>
+                      <td key={q.id}>{formatPiEstimate(q.laborTotal, piUsdRate)}</td>
                     ))}
                   </tr>
                   <tr>
@@ -309,7 +313,7 @@ export function QuoteXRay({
                     {q.verifiedPro && <span className="badge badge-ok">Verified Pro</span>}
                   </div>
                   <div className="tiny">
-                    Total {"$" + q.totalAmount.toFixed(2)} • Parts {"$" + q.partsTotal.toFixed(0)} • Labor {"$" + q.laborTotal.toFixed(0)}
+                    Total {formatPiEstimate(q.totalAmount, piUsdRate, { withEstimateTag: true })} • Parts {formatPiEstimate(q.partsTotal, piUsdRate)} • Labor {formatPiEstimate(q.laborTotal, piUsdRate)}
                   </div>
                 </div>
                 <div className="row">

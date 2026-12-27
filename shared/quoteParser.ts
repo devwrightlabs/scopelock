@@ -1,3 +1,4 @@
+import { formatPiEstimate } from "./currencyDisplay.ts";
 import type {
   JobCategory,
   JobDomain,
@@ -43,7 +44,7 @@ export const CATEGORY_TEMPLATES: Record<JobCategory, CategoryTemplate> = {
         code: "missing_disposal",
         keywords: ["disposal", "haul", "haul-away", "remove old", "removal"],
         title: "No old-unit haul-away / disposal",
-        detail: "Contractors sometimes bill $150-$350 extra to haul away old tanks or pipe.",
+        detail: "Contractors sometimes add extra disposal charges to haul away old tanks or pipe.",
         question: "Is removal and disposal of the old unit/debris included in the total?",
         severity: "medium",
       },
@@ -106,7 +107,7 @@ export const CATEGORY_TEMPLATES: Record<JobCategory, CategoryTemplate> = {
         code: "missing_decking_rate",
         keywords: ["decking", "plywood", "sheathing", "rot", "per sheet"],
         title: "No unit price for rotten decking",
-        detail: "Roofers often charge $95-$180 per sheet of plywood discovered mid-job.",
+        detail: "Roofers often add per-sheet charges for damaged plywood decking discovered mid-job.",
         question: "How many sheets of damaged decking are included, and what is the exact fixed price per additional sheet?",
         severity: "high",
       },
@@ -200,7 +201,7 @@ export const CATEGORY_TEMPLATES: Record<JobCategory, CategoryTemplate> = {
         code: "missing_disposal",
         keywords: ["refrigerant", "epa", "disposal", "haul", "recovery"],
         title: "No old unit & refrigerant recovery listed",
-        detail: "EPA refrigerant recovery and old condenser haul-away can add $250+.",
+        detail: "EPA refrigerant recovery and old condenser haul-away are frequently billed as extra add-ons.",
         question: "Does this include EPA-compliant refrigerant recovery and old unit haul-away?",
         severity: "medium",
       },
@@ -699,14 +700,15 @@ export function buildNegotiationScript(
   contractorName: string,
   jobTitle: string,
   flags: QuoteFlag[],
-  outlier?: PartsMarkupOutlier
+  outlier?: PartsMarkupOutlier,
+  piUsdRate?: number | null
 ): string {
   const questions = flags.map((f, idx) => (idx + 1) + ". " + f.suggestedQuestion);
   if (outlier) {
     questions.push(
       (questions.length + 1) +
-        ". Your parts line ($" +
-        outlier.partsTotal.toFixed(0) +
+        ". Your parts line (" +
+        formatPiEstimate(outlier.partsTotal, piUsdRate, { withEstimateTag: true }) +
         ") is ~" +
         outlier.markupPercent +
         "% above another quote for the same job - could you share the exact part model/brand or itemize the parts?"

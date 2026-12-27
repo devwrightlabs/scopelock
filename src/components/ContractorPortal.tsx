@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ChangeOrder, Job, Quote } from "../../shared/types.ts";
+import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { api } from "../lib/api.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
 import { ScopeLockLogo } from "./Logo.tsx";
@@ -7,16 +8,18 @@ import { ErrorBanner, LoadingSkeleton } from "./UiStates.tsx";
 
 interface ContractorPortalProps {
   token: string;
+  piUsdRate?: number | null;
   onBackToApp: () => void;
 }
 
-export function ContractorPortal({ token, onBackToApp }: ContractorPortalProps) {
+export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }: ContractorPortalProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [label, setLabel] = useState("");
   const [winningQuote, setWinningQuote] = useState<Quote | null>(null);
   const [changeOrders, setChangeOrders] = useState<ChangeOrder[]>([]);
+  const [rate, setRate] = useState<number | null>(initialRate && initialRate > 0 ? initialRate : null);
 
   const [proposerName, setProposerName] = useState("");
   const [description, setDescription] = useState("");
@@ -31,7 +34,13 @@ export function ContractorPortal({ token, onBackToApp }: ContractorPortalProps) 
     setLoading(true);
     setError(null);
     try {
-      const res = await api.getContractorPortal(token);
+      const [res, pp] = await Promise.all([
+        api.getContractorPortal(token),
+        initialRate && initialRate > 0 ? Promise.resolve({ piUsdRate: initialRate }) : api.getPegPayQuote().catch(() => null),
+      ]);
+      if (pp && typeof pp.piUsdRate === "number" && Number.isFinite(pp.piUsdRate) && pp.piUsdRate > 0) {
+        setRate(pp.piUsdRate);
+      }
       setJob(res.job);
       setLabel(res.contractorLabel);
       setProposerName(res.contractorLabel || res.winningQuote?.contractorName || "");
@@ -116,7 +125,7 @@ export function ContractorPortal({ token, onBackToApp }: ContractorPortalProps) 
               <span className="badge badge-info" style={{ alignSelf: "flex-start" }}>Zero-Login Portal</span>
               <div className="h2" style={{ margin: 0, color: "#fff" }}>{job.title}</div>
               <div style={{ fontSize: 12.5, color: "#cbd5e1" }}>
-                Scope v{job.scopeVersion} • Agreed Base: {"$" + (winningQuote?.totalAmount ?? 0).toFixed(2)}
+                Scope v{job.scopeVersion} • Agreed Base: {formatPiEstimate(winningQuote?.totalAmount ?? 0, rate, { withEstimateTag: true })}
               </div>
               <div className="mono" style={{ color: "#94a3b8" }}>SHA-256: {job.scopeHash.slice(0, 28)}...</div>
             </div>
@@ -154,7 +163,7 @@ export function ContractorPortal({ token, onBackToApp }: ContractorPortalProps) 
               </div>
               <div className="grid-2">
                 <div className="field">
-                  <label htmlFor="c-price">Price Delta ($)</label>
+                  <label htmlFor="c-price">Price Delta (USD reference)</label>
                   <input
                     id="c-price"
                     className="input"
@@ -165,6 +174,7 @@ export function ContractorPortal({ token, onBackToApp }: ContractorPortalProps) 
                     onChange={(e) => setPriceDelta(e.target.value)}
                     data-testid="contractor-co-price"
                   />
+                  <div className="tiny">{priceDelta.trim() ? "Est.: " + formatPiEstimate(Number(priceDelta), rate, { signed: true, withEstimateTag: true }) : piEstimateRateNotice(rate)}</div>
                 </div>
                 <div className="field">
                   <label htmlFor="c-time">Timeline Impact</label>
@@ -221,7 +231,7 @@ export function ContractorPortal({ token, onBackToApp }: ContractorPortalProps) 
                 {changeOrders.map((co) => (
                   <div key={co.id} className="row-between" style={{ padding: "6px 0", borderTop: "1px solid #e2e8f0" }}>
                     <div>
-                      <strong>{co.coNumber}</strong>: {co.description} ({(co.priceDelta >= 0 ? "+" : "") + "$" + co.priceDelta.toFixed(0)})
+                      <strong>{co.coNumber}</strong>: {co.description} ({formatPiEstimate(co.priceDelta, rate, { signed: true, withEstimateTag: true })})
                     </div>
                     <span className={"badge " + (co.status === "approved" ? "badge-ok" : co.status === "declined" ? "badge-high" : "badge-medium")}>
                       {co.status}

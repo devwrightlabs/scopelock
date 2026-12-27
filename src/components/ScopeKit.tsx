@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Job, Quote, ScopeDefinition, ScopeVersionRecord } from "../../shared/types.ts";
 import { buildNegotiationScript, detectPartsMarkupOutliers } from "../../shared/quoteParser.ts";
 import { generateScopeOfWorkPdf } from "../../shared/pdfGenerator.ts";
+import { formatPiEstimate, piEstimateRateNotice, preserveUnchangedAmount } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl, triggerPdfDownload } from "../lib/hash.ts";
 
 interface ScopeKitProps {
@@ -9,6 +10,7 @@ interface ScopeKitProps {
   quotes: Quote[];
   scopeVersions: ScopeVersionRecord[];
   ownerUsername: string;
+  piUsdRate: number | null;
   onUpdateQuote: (quoteId: string, patch: Partial<Quote>) => Promise<void>;
   onUpdateScope: (scope: ScopeDefinition) => Promise<void>;
   onSignScope: (role: "owner" | "contractor", signerName: string) => Promise<void>;
@@ -20,6 +22,7 @@ export function ScopeKit({
   quotes,
   scopeVersions,
   ownerUsername,
+  piUsdRate,
   onUpdateQuote,
   onUpdateScope,
   onSignScope,
@@ -32,8 +35,15 @@ export function ScopeKit({
   const [excludedText, setExcludedText] = useState(job.scope.excluded.join("\n"));
   const [maxRevisions, setMaxRevisions] = useState(String(job.scope.maxRevisions));
   const [revisionsUsed, setRevisionsUsed] = useState(String(job.scope.revisionsUsed));
-  const [allowanceCap, setAllowanceCap] = useState(String(job.scope.allowanceCapUsd));
-  const [allowanceUsed, setAllowanceUsed] = useState(String(job.scope.allowanceUsedUsd));
+  const initialAllowanceCap = String(job.scope.allowanceCapUsd);
+  const initialAllowanceUsed = String(job.scope.allowanceUsedUsd);
+  const [allowanceCap, setAllowanceCap] = useState(initialAllowanceCap);
+  const [allowanceUsed, setAllowanceUsed] = useState(initialAllowanceUsed);
+
+  useEffect(() => {
+    setAllowanceCap(String(job.scope.allowanceCapUsd));
+    setAllowanceUsed(String(job.scope.allowanceUsedUsd));
+  }, [job.id, job.scopeVersion, job.scope.allowanceCapUsd, job.scope.allowanceUsedUsd]);
   const [warrantyTerms, setWarrantyTerms] = useState(job.scope.warrantyTerms);
   const [timelineTerms, setTimelineTerms] = useState(job.scope.timelineTerms);
 
@@ -87,8 +97,8 @@ export function ScopeKit({
         excluded: excludedText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
         maxRevisions: Math.max(0, Number(maxRevisions) || 0),
         revisionsUsed: Math.max(0, Number(revisionsUsed) || 0),
-        allowanceCapUsd: Math.max(0, Number(allowanceCap) || 0),
-        allowanceUsedUsd: Math.max(0, Number(allowanceUsed) || 0),
+        allowanceCapUsd: preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }),
+        allowanceUsedUsd: preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }),
         warrantyTerms: warrantyTerms.trim(),
         timelineTerms: timelineTerms.trim(),
       };
@@ -102,7 +112,7 @@ export function ScopeKit({
   const handleExportPdf = async () => {
     setBusy(true);
     try {
-      const bytes = await generateScopeOfWorkPdf(job, winningQuote);
+      const bytes = await generateScopeOfWorkPdf(job, winningQuote, piUsdRate);
       const slug = job.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 32) || "scopelock";
       triggerPdfDownload(bytes, "scopelock-scope-v" + job.scopeVersion + "-" + slug + ".pdf");
       onNotify("Dual-Signed Scope of Work PDF downloaded.");
@@ -122,7 +132,7 @@ export function ScopeKit({
         ) : (
           quotes.map((q) => {
             const outlier = outliers.find((o) => o.quoteId === q.id);
-            const script = buildNegotiationScript(q.contractorName, job.title, q.flags, outlier);
+            const script = buildNegotiationScript(q.contractorName, job.title, q.flags, outlier, piUsdRate);
             return (
               <div key={q.id} className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10, border: "1px solid #e2e8f0" }}>
                 <div className="row-between">
@@ -242,12 +252,14 @@ export function ScopeKit({
 
         <div className="grid-2">
           <div className="field">
-            <label htmlFor="all-cap">Allowance Cap ($)</label>
+            <label htmlFor="all-cap">Allowance Cap (USD reference)</label>
             <input id="all-cap" className="input" type="number" min="0" value={allowanceCap} onChange={(e) => setAllowanceCap(e.target.value)} />
+            <div className="tiny">Est.: {formatPiEstimate(preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })}</div>
           </div>
           <div className="field">
-            <label htmlFor="all-used">Allowance Used ($)</label>
+            <label htmlFor="all-used">Allowance Used (USD reference)</label>
             <input id="all-used" className="input" type="number" min="0" value={allowanceUsed} onChange={(e) => setAllowanceUsed(e.target.value)} />
+            <div className="tiny">Est.: {formatPiEstimate(preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })} • {piEstimateRateNotice(piUsdRate)}</div>
           </div>
         </div>
 

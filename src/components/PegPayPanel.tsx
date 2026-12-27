@@ -1,11 +1,14 @@
 import { useState } from "react";
 import type { Job, Milestone, Quote, User } from "../../shared/types.ts";
 import {
-  DEFAULT_PI_USD_RATE,
   PEGPAY_OFFERS,
   buildDirectPaymentRequestCard,
-  formatPiOnly,
 } from "../../shared/pegpay.ts";
+import {
+  formatPiEstimate,
+  isValidPiUsdRate,
+  piEstimateRateNotice,
+} from "../../shared/currencyDisplay.ts";
 import { buildQrCells } from "../lib/qr.ts";
 
 interface PegPayPanelProps {
@@ -45,7 +48,7 @@ export function PegPayPanel({
   onConfirmMilestone,
   onNotify,
 }: PegPayPanelProps) {
-  const rate = piUsdRate > 0 ? piUsdRate : DEFAULT_PI_USD_RATE;
+  const validRate = isValidPiUsdRate(piUsdRate) ? piUsdRate : null;
   const [msTitle, setMsTitle] = useState("Final Walk-Through Release");
   const [msAmount, setMsAmount] = useState(String(winningQuote?.totalAmount || 500));
   const [msHandle, setMsHandle] = useState(winningQuote?.contractorPiUsername || "harborline_mech");
@@ -85,7 +88,7 @@ export function PegPayPanel({
         <div className="row-between">
           <div>
             <div className="h2" style={{ margin: 0 }}>ScopeLock Protection Tiers</div>
-            <div className="tiny">Non-custodial Pi checkout • Prices pegged live at checkout</div>
+            <div className="tiny">Non-custodial Pi checkout • {piEstimateRateNotice(validRate)}</div>
           </div>
           <span className="badge badge-ok">{job.shieldUnlocked || user.tier === "pro_contractor" ? "Shield Active" : "Free Tier"}</span>
         </div>
@@ -115,7 +118,7 @@ export function PegPayPanel({
                   </div>
                   <div style={{ textAlign: "right" }}>
                     <div style={{ fontSize: 18, fontWeight: 800, color: "#0f766e" }}>
-                      {formatPiOnly(offer.usdPrice, rate)}
+                      {formatPiEstimate(offer.usdPrice, validRate)}
                     </div>
                     {offer.badge && <span className="badge badge-ok">{offer.badge}</span>}
                   </div>
@@ -134,7 +137,7 @@ export function PegPayPanel({
                     onClick={() => handleUnlock(offer.id as "project_shield" | "pro_contractor")}
                     data-testid={"unlock-" + offer.id + "-btn"}
                   >
-                    {isUnlocked ? "Unlocked" : "Unlock with Pi (" + formatPiOnly(offer.usdPrice, rate) + ")"}
+                    {isUnlocked ? "Unlocked" : "Unlock with Pi (" + formatPiEstimate(offer.usdPrice, validRate) + ")"}
                   </button>
                 )}
               </div>
@@ -165,7 +168,7 @@ export function PegPayPanel({
           </div>
           <div className="grid-2">
             <div className="field">
-              <label htmlFor="ms-amt">Agreed Value (USD ref)</label>
+              <label htmlFor="ms-amt">Agreed Value (USD reference)</label>
               <input id="ms-amt" className="input" type="number" min="1" value={msAmount} onChange={(e) => setMsAmount(e.target.value)} />
             </div>
             <div className="field">
@@ -174,18 +177,21 @@ export function PegPayPanel({
             </div>
           </div>
           <button type="submit" className="btn btn-secondary btn-full" disabled={busy} data-testid="create-milestone-btn">
-            Create Direct Payment-Request Card ({formatPiOnly(Number(msAmount) || 0, rate)})
+            Create Direct Payment-Request Card ({formatPiEstimate(Number(msAmount) || 0, validRate)})
           </button>
         </form>
 
         {milestones.map((m) => {
-          const card = buildDirectPaymentRequestCard({
-            contractorPiUsername: m.contractorPiUsername,
-            amountUsd: m.amountUsd,
-            jobTitle: job.title,
-            milestoneTitle: m.title,
-            piUsdRate: rate,
-          });
+          const card = validRate
+            ? buildDirectPaymentRequestCard({
+                contractorPiUsername: m.contractorPiUsername,
+                amountUsd: m.amountUsd,
+                jobTitle: job.title,
+                milestoneTitle: m.title,
+                piUsdRate: validRate,
+              })
+            : null;
+          const displayPi = formatPiEstimate(m.amountUsd, validRate, { withEstimateTag: true });
           return (
             <div
               key={m.id}
@@ -201,15 +207,15 @@ export function PegPayPanel({
               </div>
               <div className="row" style={{ alignItems: "center", gap: 12, flexWrap: "nowrap" }}>
                 <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 4, background: "#fff" }}>
-                  <MiniQrSvg payload={card.piPayUri} />
+                  {card ? <MiniQrSvg payload={card.piPayUri} /> : null}
                 </div>
                 <div className="stack" style={{ gap: 4, flex: 1 }}>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: "#0f766e" }}>{card.piFormatted}</div>
-                  <div style={{ fontSize: 13 }}>Pay directly to: <strong>{card.contractorPiUsername}</strong></div>
-                  <div className="tiny">{card.memo}</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: "#0f766e" }}>{displayPi}</div>
+                  <div style={{ fontSize: 13 }}>Pay directly to: <strong>{card ? card.contractorPiUsername : "@" + (m.contractorPiUsername || "contractor").replace(/^@+/, "")}</strong></div>
+                  <div className="tiny">{card ? card.memo : "ScopeLock: " + job.title + " - " + m.title}</div>
                 </div>
               </div>
-              <div className="tiny">{card.custodyNotice}</div>
+              <div className="tiny">{card ? card.custodyNotice : "Direct peer-to-peer payment straight to the contractor Pi wallet. ScopeLock never holds escrow or routes funds."}</div>
 
               {m.status !== "confirmed_paid" ? (
                 <div className="row">

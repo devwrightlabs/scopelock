@@ -1,6 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { Job, JobBundle, Quote } from "./types.ts";
 import { computeLockedTotal } from "./driftDetector.ts";
+import { formatPiEstimate, piEstimateRateNotice } from "./currencyDisplay.ts";
 
 function sanitizePdfText(input: string): string {
   return String(input || "")
@@ -124,7 +125,7 @@ class PdfWriter {
   }
 }
 
-export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote): Promise<Uint8Array> {
+export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote, piUsdRate?: number | null): Promise<Uint8Array> {
   const w = new PdfWriter();
   await w.init();
 
@@ -137,6 +138,7 @@ export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote): Pr
     w.line("Property / Vehicle: " + job.propertyOrVehicle, { size: 10, muted: true });
   }
   w.line("Scope Version: v" + job.scopeVersion + "  |  Generated: " + new Date().toISOString(), { size: 9, muted: true });
+  w.line(piEstimateRateNotice(piUsdRate), { size: 9, muted: true });
   w.line("SHA-256 Scope Fingerprint: " + (job.scopeHash || "pending-hash"), { size: 8.5, muted: true });
   w.spacer(6);
 
@@ -153,14 +155,14 @@ export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote): Pr
       );
     }
     w.line(
-      "Parts: $" + winningQuote.partsTotal.toFixed(2) +
-        "  |  Labor: $" + winningQuote.laborTotal.toFixed(2) +
-        "  |  Other: $" + winningQuote.otherTotal.toFixed(2) +
-        "  |  Total: $" + winningQuote.totalAmount.toFixed(2),
+      "Parts: " + formatPiEstimate(winningQuote.partsTotal, piUsdRate) +
+        "  |  Labor: " + formatPiEstimate(winningQuote.laborTotal, piUsdRate) +
+        "  |  Other: " + formatPiEstimate(winningQuote.otherTotal, piUsdRate) +
+        "  |  Total: " + formatPiEstimate(winningQuote.totalAmount, piUsdRate) + " (est.)",
       { bold: true }
     );
     for (const item of winningQuote.lineItems) {
-      w.line("* [" + item.category.toUpperCase() + "] " + item.description + ": $" + item.amount.toFixed(2), { indent: 10 });
+      w.line("* [" + item.category.toUpperCase() + "] " + item.description + ": " + formatPiEstimate(item.amount, piUsdRate), { indent: 10 });
     }
     w.spacer(4);
   }
@@ -181,7 +183,7 @@ export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote): Pr
   w.line("Warranty Terms: " + job.scope.warrantyTerms);
   w.line("Timeline: " + job.scope.timelineTerms);
   w.line("Cleanup & Disposal: " + job.scope.cleanupAndDisposal);
-  w.line("Included Revisions: " + job.scope.maxRevisions + "  |  Allowance Cap: $" + job.scope.allowanceCapUsd.toFixed(2));
+  w.line("Included Revisions: " + job.scope.maxRevisions + "  |  Allowance Cap: " + formatPiEstimate(job.scope.allowanceCapUsd, piUsdRate, { withEstimateTag: true }));
   w.line("Payment Terms: " + job.scope.paymentScheduleNote);
   w.spacer(6);
 
@@ -203,7 +205,7 @@ export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote): Pr
   return w.save();
 }
 
-export async function generateEvidencePackPdf(bundle: JobBundle): Promise<Uint8Array> {
+export async function generateEvidencePackPdf(bundle: JobBundle, piUsdRate?: number | null): Promise<Uint8Array> {
   const { job, quotes, scopeVersions, changeOrders, photos, punchItems, milestones } = bundle;
   const winningQuote = quotes.find((q) => q.id === job.winningQuoteId) || quotes[0];
   const totals = computeLockedTotal(winningQuote, changeOrders);
@@ -218,9 +220,10 @@ export async function generateEvidencePackPdf(bundle: JobBundle): Promise<Uint8A
   w.spacer(4);
 
   w.heading("1. Financial & Hash Verification Summary");
-  w.line("Original Agreed Total: $" + totals.baseTotal.toFixed(2), { bold: true });
-  w.line("Approved Change Orders Delta: " + (totals.approvedDelta >= 0 ? "+" : "") + "$" + totals.approvedDelta.toFixed(2) + " (" + totals.growthPercent + "%)");
-  w.line("Current Locked Project Total: $" + totals.lockedTotal.toFixed(2), { bold: true });
+  w.line(piEstimateRateNotice(piUsdRate), { size: 9, muted: true });
+  w.line("Original Agreed Total: " + formatPiEstimate(totals.baseTotal, piUsdRate, { withEstimateTag: true }), { bold: true });
+  w.line("Approved Change Orders Delta: " + formatPiEstimate(totals.approvedDelta, piUsdRate, { signed: true, withEstimateTag: true }) + " (" + totals.growthPercent + "%)");
+  w.line("Current Locked Project Total: " + formatPiEstimate(totals.lockedTotal, piUsdRate, { withEstimateTag: true }), { bold: true });
   w.line("Active Scope Version: v" + job.scopeVersion);
   w.line("Active SHA-256 Scope Hash: " + (job.scopeHash || "unhashed"), { size: 8.5 });
   w.line("Owner Signature: " + (job.ownerSignedName || "Pending") + (job.ownerSignedAt ? " @ " + job.ownerSignedAt : ""));
@@ -234,7 +237,7 @@ export async function generateEvidencePackPdf(bundle: JobBundle): Promise<Uint8A
     for (const q of quotes) {
       const tag = q.id === job.winningQuoteId ? " [SELECTED]" : "";
       w.line(
-        "* " + q.contractorName + tag + " - Total: $" + q.totalAmount.toFixed(2) + " (Parts $" + q.partsTotal.toFixed(2) + ", Labor $" + q.laborTotal.toFixed(2) + ")",
+        "* " + q.contractorName + tag + " - Total: " + formatPiEstimate(q.totalAmount, piUsdRate) + " (Parts " + formatPiEstimate(q.partsTotal, piUsdRate) + ", Labor " + formatPiEstimate(q.laborTotal, piUsdRate) + ", est.)",
         { bold: q.id === job.winningQuoteId }
       );
       w.line("  Warranty: " + q.warrantyText + "  |  Timeline: " + q.timelineText + "  |  Flags: " + q.flags.length, { size: 9, muted: true });
@@ -256,7 +259,7 @@ export async function generateEvidencePackPdf(bundle: JobBundle): Promise<Uint8A
   } else {
     for (const co of changeOrders) {
       w.line(
-        co.coNumber + " [" + co.status.toUpperCase() + "] " + (co.priceDelta >= 0 ? "+" : "") + "$" + co.priceDelta.toFixed(2) + " - " + co.description,
+        co.coNumber + " [" + co.status.toUpperCase() + "] " + formatPiEstimate(co.priceDelta, piUsdRate, { signed: true, withEstimateTag: true }) + " - " + co.description,
         { bold: true }
       );
       w.line(
@@ -303,7 +306,7 @@ export async function generateEvidencePackPdf(bundle: JobBundle): Promise<Uint8A
   } else {
     for (const m of milestones) {
       w.line(
-        "* " + m.title + " - $" + m.amountUsd.toFixed(2) + " to @" + (m.contractorPiUsername || "unassigned") + " [" + m.status.toUpperCase() + "]" + (m.receiptTxid ? " Tx: " + m.receiptTxid : ""),
+        "* " + m.title + " - " + formatPiEstimate(m.amountUsd, piUsdRate, { withEstimateTag: true }) + " to @" + (m.contractorPiUsername || "unassigned") + " [" + m.status.toUpperCase() + "]" + (m.receiptTxid ? " Tx: " + m.receiptTxid : ""),
         { size: 9 }
       );
     }

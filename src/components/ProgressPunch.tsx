@@ -5,6 +5,7 @@ import { createSamplePhotoDataUrl, readFileAsDataUrl, triggerPdfDownload } from 
 
 interface ProgressPunchProps {
   bundle: JobBundle;
+  piUsdRate: number | null;
   onAddPhoto: (payload: { stage: "before" | "during" | "after"; caption: string; photoDataUrl: string }) => Promise<void>;
   onAddPunchItem: (payload: { title: string; notes?: string }) => Promise<void>;
   onSignOffPunch: (itemId: string, payload: { signoffPhotoUrl: string; notes?: string }) => Promise<void>;
@@ -13,6 +14,7 @@ interface ProgressPunchProps {
 
 export function ProgressPunch({
   bundle,
+  piUsdRate,
   onAddPhoto,
   onAddPunchItem,
   onSignOffPunch,
@@ -74,7 +76,7 @@ export function ProgressPunch({
   const handleExportEvidencePack = async () => {
     setBusy(true);
     try {
-      const bytes = await generateEvidencePackPdf(bundle);
+      const bytes = await generateEvidencePackPdf(bundle, piUsdRate);
       const slug = job.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 28) || "job";
       triggerPdfDownload(bytes, "scopelock-evidence-pack-" + slug + ".pdf");
       onNotify("Dispute / Small-Claims Evidence Pack PDF downloaded.");
