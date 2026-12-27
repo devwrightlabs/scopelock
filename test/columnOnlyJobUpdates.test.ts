@@ -160,7 +160,7 @@ describe("Quote deletion keeps a newer winner and status (local D1)", () => {
 
   it("does not restore the old status when the status changes while the winning quote is deleted", async () => {
     const ctx = await setup();
-    const state = beforeWrite(ctx.repo, "changeWinningQuoteWithSnapshot", async () => {
+    const state = beforeWrite(ctx.repo, "deleteQuoteAndResignIfWinner", async () => {
       await ctx.db.prepare("UPDATE jobs SET status = 'in_progress' WHERE id = ?").bind(ctx.jobId).run();
     });
     // Also catch the old whole-job save if it were still used.
@@ -181,7 +181,7 @@ describe("Quote deletion keeps a newer winner and status (local D1)", () => {
     // The delete route read the job while "other" was the winner; the winner then moved on.
     await ctx.db.prepare("UPDATE jobs SET winning_quote_id = ? WHERE id = ?").bind(other, ctx.jobId).run();
     const stale = beforeWrite(ctx.repo, "updateJob", async () => {});
-    const change = beforeWrite(ctx.repo, "changeWinningQuoteWithSnapshot", async () => {
+    const change = beforeWrite(ctx.repo, "deleteQuoteAndResignIfWinner", async () => {
       await ctx.db.prepare("UPDATE jobs SET winning_quote_id = ? WHERE id = ?").bind(replacement, ctx.jobId).run();
     });
     expect((await ctx.delQuote(other)).status).toBe(200);
