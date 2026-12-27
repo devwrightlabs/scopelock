@@ -403,7 +403,7 @@ export function App() {
                       const res = await api.unlockPegPayOffer(offerId, bundle.job.id);
                       setUser(res.user);
                       await refreshBundle(bundle.job.id);
-                      notify("Unlocked via PegPay (" + res.piAmount.toFixed(2) + " π)!");
+                      notify("Unlocked via PegPay (" + res.piAmount.toFixed(2) + " Pi)!");
                     }}
                     onAddMilestone={async (p) => {
                       await api.addMilestone(bundle.job.id, p);
