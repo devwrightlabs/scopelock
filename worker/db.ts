@@ -112,7 +112,64 @@ export interface ScopeLockRepo {
     updatedAt: string,
     expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
     snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
-  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative">;
+  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative" | "completed">;
+  /**
+   * Replace a stored scope hash written in the PR #9 format with the current format (which also covers
+   * the winning contractor's name and Pi username). Only the hash columns of the job and its current
+   * history record change, and only while the job still has the expected version, hash, and winner and
+   * the winning quote still has the total, name, and Pi username the new hash was computed from.
+   * Signatures are never touched.
+   */
+  upgradeScopeHashFormat(
+    jobId: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    newHash: string,
+    winner: { quoteId: string; totalAmount: number; contractorName: string; contractorPiUsername: string } | null
+  ): Promise<boolean>;
+  /**
+   * Save a quote edit. When the quote is the job's winning quote and its contractor name or Pi username
+   * changed, the job also moves to a new unsigned scope version in the same atomic D1 batch.
+   * Returns "stale" (nothing written) when the job, winner, or quote identity changed since the caller read them,
+   * and "completed" when the winning contractor identity would change on a completed job.
+   * snapshot is null when the caller saw no reason to require new signatures.
+   */
+  updateQuoteAndResignIfWinnerIdentityChanged(
+    quote: Quote,
+    expectedQuote: { contractorName: string; contractorPiUsername: string },
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string } | null
+  ): Promise<"saved" | "resigned" | "stale" | "missing" | "completed">;
+  /**
+   * Delete a quote and, when it is the recorded winning quote, clear the winner and move the job to a
+   * new unsigned scope version, all in one atomic D1 batch.
+   * Keeps the negative-credit guard of deleteQuoteUnlessNegativeCredit.
+   */
+  deleteQuoteAndResignIfWinner(
+    quoteId: string,
+    jobId: string,
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
+  ): Promise<"deleted" | "deleted_winner" | "blocked" | "missing" | "completed" | "stale">;
+  /**
+   * Mark a milestone confirmed paid only while both parties have signed the job's current scope version.
+   */
+  confirmMilestoneIfSigned(
+    milestoneId: string,
+    jobId: string,
+    receiptTxid: string,
+    confirmedAt: string
+  ): Promise<"confirmed" | "signatures_required">;
+  /**
+   * Update the job's title and property, and set status to completed only while both parties have
+   * signed the current scope version. Returns false when completion was requested but signatures are missing.
+   */
+  updateJobDetailsForCompletion(
+    jobId: string,
+    fields: { title?: string; propertyOrVehicle?: string },
+    updatedAt: string
+  ): Promise<boolean>;
   /** Mark the project shield unlocked. Touches only shield_unlocked. */
   markShieldUnlocked(jobId: string, updatedAt: string): Promise<void>;
   /**
@@ -716,7 +773,7 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
     updatedAt: string,
     expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
     snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
-  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative"> {
+  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative" | "completed"> {
     const job = await this.getJob(jobId);
     if (!job) return "stale";
     const currentWinner = job.winningQuoteId ?? null;
@@ -730,6 +787,7 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
       }
       return "unchanged";
     }
+    if (job.status === "completed") return "completed";
     if (target !== null) {
       const quote = await this.getQuote(target);
       if (!quote || quote.jobId !== jobId) return "missing_quote";
@@ -764,7 +822,7 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
              contractor_signed_at = NULL,
              status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
              updated_at = ?
-           WHERE id = ? AND scope_version = ? AND scope_hash = ? AND winning_quote_id IS ?` + guardSql
+           WHERE id = ? AND scope_version = ? AND scope_hash = ? AND winning_quote_id IS ? AND status != 'completed'` + guardSql
         )
         .bind(
           target,
@@ -796,7 +854,277 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
     if (after.scopeVersion !== expected.scopeVersion || after.scopeHash !== expected.scopeHash || (after.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)) {
       return "stale";
     }
+    if (after.status === "completed") return "completed";
     return mode === "set" ? "would_go_negative" : "unchanged";
+  }
+
+  async upgradeScopeHashFormat(
+    jobId: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    newHash: string,
+    winner: { quoteId: string; totalAmount: number; contractorName: string; contractorPiUsername: string } | null
+  ): Promise<boolean> {
+    const winnerSql = winner
+      ? " AND EXISTS (SELECT 1 FROM quotes q WHERE q.id = ? AND q.job_id = jobs.id AND q.total_amount = ? AND q.contractor_name = ? AND q.contractor_pi_username = ?)"
+      : " AND winning_quote_id IS NULL";
+    const winnerBinds: unknown[] = winner ? [winner.quoteId, winner.totalAmount, winner.contractorName, winner.contractorPiUsername] : [];
+    const results = await this.db.batch([
+      this.db
+        .prepare(
+          "UPDATE jobs SET scope_hash = ? WHERE id = ? AND scope_version = ? AND scope_hash = ? AND winning_quote_id IS ?" + winnerSql
+        )
+        .bind(newHash, jobId, expected.scopeVersion, expected.scopeHash, expected.winningQuoteId ?? null, ...winnerBinds),
+      this.db
+        .prepare(
+          `UPDATE scope_versions SET scope_hash = ?
+           WHERE job_id = ? AND version = ? AND scope_hash = ?
+             AND EXISTS (SELECT 1 FROM jobs WHERE id = ? AND scope_version = ? AND scope_hash = ?)`
+        )
+        .bind(newHash, jobId, expected.scopeVersion, expected.scopeHash, jobId, expected.scopeVersion, newHash),
+    ]);
+    return (results[0]?.meta?.changes ?? 0) > 0;
+  }
+
+  async updateQuoteAndResignIfWinnerIdentityChanged(
+    quote: Quote,
+    expectedQuote: { contractorName: string; contractorPiUsername: string },
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string } | null
+  ): Promise<"saved" | "resigned" | "stale" | "missing" | "completed"> {
+    const existing = await this.getQuote(quote.id);
+    if (!existing || existing.jobId !== quote.jobId) return "missing";
+    const jobId = quote.jobId;
+    const quoteId = quote.id;
+    const identityChanged =
+      quote.contractorName !== expectedQuote.contractorName || quote.contractorPiUsername !== expectedQuote.contractorPiUsername;
+    const quoteUpdate = (guardSql: string, guardBinds: unknown[]) =>
+      this.db
+        .prepare(
+          `UPDATE quotes SET contractor_name=?, contractor_phone=?, contractor_pi_username=?, license_number=?, license_photo_url=?, insurance_expiry=?, insurance_photo_url=?, verified_pro=?
+           WHERE id = ? AND job_id = ? AND contractor_name = ? AND contractor_pi_username = ?` + guardSql
+        )
+        .bind(
+          quote.contractorName,
+          quote.contractorPhone,
+          quote.contractorPiUsername,
+          quote.licenseNumber,
+          quote.licensePhotoUrl || null,
+          quote.insuranceExpiry,
+          quote.insurancePhotoUrl || null,
+          quote.verifiedPro ? 1 : 0,
+          quoteId,
+          jobId,
+          expectedQuote.contractorName,
+          expectedQuote.contractorPiUsername,
+          ...guardBinds
+        );
+
+    if (!snapshot || !identityChanged) {
+      // Plain save. If the identity changes, it must not be the winning quote (the caller decided that from its read).
+      const guard = identityChanged
+        ? " AND NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = quotes.job_id AND jobs.winning_quote_id = quotes.id)"
+        : "";
+      const res = await quoteUpdate(guard, []).run();
+      if (res.meta?.changes) return "saved";
+      const still = await this.getQuote(quoteId);
+      if (!still) return "missing";
+      return "stale";
+    }
+
+    const job = await this.getJob(jobId);
+    if (!job) return "missing";
+    if ((job.winningQuoteId ?? null) !== quoteId) return "stale";
+    if (job.status === "completed") return "completed";
+    if (
+      job.scopeVersion !== expected.scopeVersion ||
+      job.scopeHash !== expected.scopeHash ||
+      (job.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)
+    ) {
+      return "stale";
+    }
+    const results = await this.db.batch([
+      quoteUpdate(
+        ` AND EXISTS (
+            SELECT 1 FROM jobs
+            WHERE jobs.id = quotes.job_id AND jobs.winning_quote_id = quotes.id
+              AND jobs.scope_version = ? AND jobs.scope_hash = ? AND jobs.status != 'completed'
+          )`,
+        [expected.scopeVersion, expected.scopeHash]
+      ),
+      this.db
+        .prepare(
+          `UPDATE jobs SET
+             scope_version = ?,
+             scope_hash = ?,
+             owner_signed_name = NULL,
+             owner_signed_at = NULL,
+             contractor_signed_name = NULL,
+             contractor_signed_at = NULL,
+             status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
+             updated_at = ?
+           WHERE id = ? AND scope_version = ? AND scope_hash = ? AND winning_quote_id = ? AND status != 'completed'
+             AND EXISTS (SELECT 1 FROM quotes q WHERE q.id = ? AND q.job_id = jobs.id AND q.contractor_name = ? AND q.contractor_pi_username = ?)`
+        )
+        .bind(
+          snapshot.scopeVersion,
+          snapshot.scopeHash,
+          updatedAt,
+          jobId,
+          expected.scopeVersion,
+          expected.scopeHash,
+          quoteId,
+          quoteId,
+          quote.contractorName,
+          quote.contractorPiUsername
+        ),
+      this.db
+        .prepare(
+          `INSERT INTO scope_versions (id, job_id, version, scope_json, scope_hash, owner_signed_name, owner_signed_at, contractor_signed_name, contractor_signed_at, created_at)
+           SELECT ?, ?, ?, scope_json, ?, NULL, NULL, NULL, NULL, ?
+           FROM jobs
+           WHERE id = ? AND scope_version = ? AND scope_hash = ?`
+        )
+        .bind(snapshot.versionId, jobId, snapshot.scopeVersion, snapshot.scopeHash, updatedAt, jobId, snapshot.scopeVersion, snapshot.scopeHash),
+    ]);
+    if ((results[1]?.meta?.changes ?? 0) > 0 && (results[0]?.meta?.changes ?? 0) > 0) return "resigned";
+    if ((results[0]?.meta?.changes ?? 0) > 0 || (results[1]?.meta?.changes ?? 0) > 0) {
+      throw new Error("Quote identity update and scope version write disagreed.");
+    }
+    const after = await this.getJob(jobId);
+    if (after && after.status === "completed" && (after.winningQuoteId ?? null) === quoteId) return "completed";
+    if (!(await this.getQuote(quoteId))) return "missing";
+    return "stale";
+  }
+
+  async deleteQuoteAndResignIfWinner(
+    quoteId: string,
+    jobId: string,
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
+  ): Promise<"deleted" | "deleted_winner" | "blocked" | "missing" | "completed" | "stale"> {
+    const existing = await this.getQuote(quoteId);
+    if (!existing || existing.jobId !== jobId) return "missing";
+    const job = await this.getJob(jobId);
+    if (!job) return "missing";
+    const isWinner = (job.winningQuoteId ?? null) === quoteId;
+    if (isWinner && job.status === "completed") return "completed";
+    if (
+      job.scopeVersion !== expected.scopeVersion ||
+      job.scopeHash !== expected.scopeHash ||
+      (job.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)
+    ) {
+      return "stale";
+    }
+    // The quote is deleted only when it is not the winner, or when it is the winner and the job still has
+    // the scope version and hash the new version was computed from and is not completed.
+    // The winner is cleared and the new unsigned version recorded in the same batch, only if the quote is gone.
+    const results = await this.db.batch([
+      this.db
+        .prepare(
+          `DELETE FROM quotes
+           WHERE id = ?
+             AND job_id = ?
+             AND NOT (
+               EXISTS (SELECT 1 FROM jobs WHERE jobs.id = quotes.job_id AND jobs.winning_quote_id = quotes.id)
+               AND ROUND(COALESCE((
+                 SELECT SUM(price_delta) FROM change_orders
+                 WHERE change_orders.job_id = quotes.job_id AND change_orders.status = 'approved'
+               ), 0), 2) < 0
+             )
+             AND (
+               NOT EXISTS (SELECT 1 FROM jobs WHERE jobs.id = quotes.job_id AND jobs.winning_quote_id = quotes.id)
+               OR EXISTS (
+                 SELECT 1 FROM jobs
+                 WHERE jobs.id = quotes.job_id AND jobs.winning_quote_id = quotes.id
+                   AND jobs.scope_version = ? AND jobs.scope_hash = ? AND jobs.status != 'completed'
+               )
+             )`
+        )
+        .bind(quoteId, jobId, expected.scopeVersion, expected.scopeHash),
+      this.db
+        .prepare(
+          `UPDATE jobs SET
+             winning_quote_id = NULL,
+             scope_version = ?,
+             scope_hash = ?,
+             owner_signed_name = NULL,
+             owner_signed_at = NULL,
+             contractor_signed_name = NULL,
+             contractor_signed_at = NULL,
+             status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
+             updated_at = ?
+           WHERE id = ? AND winning_quote_id = ? AND scope_version = ? AND scope_hash = ? AND status != 'completed'
+             AND NOT EXISTS (SELECT 1 FROM quotes WHERE quotes.id = ?)`
+        )
+        .bind(snapshot.scopeVersion, snapshot.scopeHash, updatedAt, jobId, quoteId, expected.scopeVersion, expected.scopeHash, quoteId),
+      this.db
+        .prepare(
+          `INSERT INTO scope_versions (id, job_id, version, scope_json, scope_hash, owner_signed_name, owner_signed_at, contractor_signed_name, contractor_signed_at, created_at)
+           SELECT ?, ?, ?, scope_json, ?, NULL, NULL, NULL, NULL, ?
+           FROM jobs
+           WHERE id = ? AND scope_version = ? AND scope_hash = ? AND winning_quote_id IS NULL`
+        )
+        .bind(snapshot.versionId, jobId, snapshot.scopeVersion, snapshot.scopeHash, updatedAt, jobId, snapshot.scopeVersion, snapshot.scopeHash),
+    ]);
+    const deletedRows = results[0]?.meta?.changes ?? 0;
+    const clearedRows = results[1]?.meta?.changes ?? 0;
+    if (deletedRows > 0) return clearedRows > 0 ? "deleted_winner" : "deleted";
+    const still = await this.getQuote(quoteId);
+    if (!still) return "missing";
+    const after = await this.getJob(jobId);
+    if (after && (after.winningQuoteId ?? null) === quoteId) {
+      if (after.status === "completed") return "completed";
+      let approved = 0;
+      const cos = await this.listChangeOrders(jobId);
+      for (const co of cos) if (co.status === "approved") approved += co.priceDelta;
+      if (Math.round(approved * 100) / 100 < 0) return "blocked";
+    }
+    return "stale";
+  }
+
+  async confirmMilestoneIfSigned(
+    milestoneId: string,
+    jobId: string,
+    receiptTxid: string,
+    confirmedAt: string
+  ): Promise<"confirmed" | "signatures_required"> {
+    const res = await this.db
+      .prepare(
+        `UPDATE milestones SET status = 'confirmed_paid', receipt_txid = ?, confirmed_at = ?
+         WHERE id = ? AND job_id = ?
+           AND EXISTS (
+             SELECT 1 FROM jobs
+             WHERE jobs.id = milestones.job_id
+               AND jobs.owner_signed_name IS NOT NULL AND jobs.owner_signed_name != ''
+               AND jobs.contractor_signed_name IS NOT NULL AND jobs.contractor_signed_name != ''
+           )`
+      )
+      .bind(receiptTxid, confirmedAt, milestoneId, jobId)
+      .run();
+    return res.meta?.changes ? "confirmed" : "signatures_required";
+  }
+
+  async updateJobDetailsForCompletion(
+    jobId: string,
+    fields: { title?: string; propertyOrVehicle?: string },
+    updatedAt: string
+  ): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        `UPDATE jobs SET
+           title = COALESCE(?, title),
+           property_or_vehicle = COALESCE(?, property_or_vehicle),
+           status = 'completed',
+           updated_at = ?
+         WHERE id = ?
+           AND owner_signed_name IS NOT NULL AND owner_signed_name != ''
+           AND contractor_signed_name IS NOT NULL AND contractor_signed_name != ''`
+      )
+      .bind(fields.title ?? null, fields.propertyOrVehicle ?? null, updatedAt, jobId)
+      .run();
+    return Boolean(res.meta?.changes);
   }
 
   async markShieldUnlocked(jobId: string, updatedAt: string): Promise<void> {
@@ -1387,7 +1715,7 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
     updatedAt: string,
     expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
     snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
-  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative"> {
+  ): Promise<"applied" | "unchanged" | "stale" | "missing_quote" | "would_go_negative" | "completed"> {
     const job = this.jobs.get(jobId);
     if (!job) return "stale";
     const currentWinner = job.winningQuoteId ?? null;
@@ -1399,6 +1727,7 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
       if (!quote || quote.jobId !== jobId) return "missing_quote";
     }
     if (mode === "set" && currentWinner === target) return "unchanged";
+    if (job.status === "completed") return "completed";
     if (job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash || currentWinner !== (expected.winningQuoteId ?? null)) {
       return "stale";
     }
@@ -1433,6 +1762,151 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
       createdAt: updatedAt,
     });
     return "applied";
+  }
+
+  async upgradeScopeHashFormat(
+    jobId: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    newHash: string,
+    winner: { quoteId: string; totalAmount: number; contractorName: string; contractorPiUsername: string } | null
+  ): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job) return false;
+    if (job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash || (job.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)) return false;
+    if (winner) {
+      const q = this.quotes.get(winner.quoteId);
+      if (!q || q.jobId !== jobId || q.totalAmount !== winner.totalAmount || q.contractorName !== winner.contractorName || q.contractorPiUsername !== winner.contractorPiUsername) return false;
+    } else if ((job.winningQuoteId ?? null) !== null) {
+      return false;
+    }
+    const old = job.scopeHash;
+    job.scopeHash = newHash;
+    for (const v of this.scopeVersions.get(jobId) || []) {
+      if (v.version === expected.scopeVersion && v.scopeHash === old) v.scopeHash = newHash;
+    }
+    return true;
+  }
+
+  async updateQuoteAndResignIfWinnerIdentityChanged(
+    quote: Quote,
+    expectedQuote: { contractorName: string; contractorPiUsername: string },
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string } | null
+  ): Promise<"saved" | "resigned" | "stale" | "missing" | "completed"> {
+    const existing = this.quotes.get(quote.id);
+    if (!existing || existing.jobId !== quote.jobId) return "missing";
+    if (existing.contractorName !== expectedQuote.contractorName || existing.contractorPiUsername !== expectedQuote.contractorPiUsername) return "stale";
+    const job = this.jobs.get(quote.jobId);
+    const identityChanged =
+      quote.contractorName !== expectedQuote.contractorName || quote.contractorPiUsername !== expectedQuote.contractorPiUsername;
+    const isWinner = !!job && (job.winningQuoteId ?? null) === quote.id;
+    if (!snapshot || !identityChanged || !isWinner) {
+      if (identityChanged && isWinner) return "stale";
+      this.quotes.set(quote.id, structuredClone(quote));
+      return "saved";
+    }
+    if (!job) return "missing";
+    if (job.status === "completed") return "completed";
+    if (job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash || (job.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)) return "stale";
+    this.quotes.set(quote.id, structuredClone(quote));
+    job.scopeVersion = snapshot.scopeVersion;
+    job.scopeHash = snapshot.scopeHash;
+    job.ownerSignedName = null;
+    job.ownerSignedAt = null;
+    job.contractorSignedName = null;
+    job.contractorSignedAt = null;
+    if (job.status === "locked") job.status = "quoting";
+    job.updatedAt = updatedAt;
+    await this.addScopeVersion({
+      id: snapshot.versionId,
+      jobId: job.id,
+      version: snapshot.scopeVersion,
+      scope: structuredClone(job.scope),
+      scopeHash: snapshot.scopeHash,
+      ownerSignedName: null,
+      ownerSignedAt: null,
+      contractorSignedName: null,
+      contractorSignedAt: null,
+      createdAt: updatedAt,
+    });
+    return "resigned";
+  }
+
+  async deleteQuoteAndResignIfWinner(
+    quoteId: string,
+    jobId: string,
+    updatedAt: string,
+    expected: { scopeVersion: number; scopeHash: string; winningQuoteId: string | null },
+    snapshot: { scopeVersion: number; scopeHash: string; versionId: string }
+  ): Promise<"deleted" | "deleted_winner" | "blocked" | "missing" | "completed" | "stale"> {
+    const quote = this.quotes.get(quoteId);
+    if (!quote || quote.jobId !== jobId) return "missing";
+    const job = this.jobs.get(jobId);
+    if (!job) return "missing";
+    const isWinner = (job.winningQuoteId ?? null) === quoteId;
+    if (isWinner && job.status === "completed") return "completed";
+    if (job.scopeVersion !== expected.scopeVersion || job.scopeHash !== expected.scopeHash || (job.winningQuoteId ?? null) !== (expected.winningQuoteId ?? null)) return "stale";
+    if (isWinner) {
+      let approved = 0;
+      for (const other of this.changeOrders.values()) {
+        if (other.jobId === jobId && other.status === "approved") approved += other.priceDelta;
+      }
+      if (Math.round(approved * 100) / 100 < 0) return "blocked";
+    }
+    this.quotes.delete(quoteId);
+    if (!isWinner) return "deleted";
+    job.winningQuoteId = null;
+    job.scopeVersion = snapshot.scopeVersion;
+    job.scopeHash = snapshot.scopeHash;
+    job.ownerSignedName = null;
+    job.ownerSignedAt = null;
+    job.contractorSignedName = null;
+    job.contractorSignedAt = null;
+    if (job.status === "locked") job.status = "quoting";
+    job.updatedAt = updatedAt;
+    await this.addScopeVersion({
+      id: snapshot.versionId,
+      jobId,
+      version: snapshot.scopeVersion,
+      scope: structuredClone(job.scope),
+      scopeHash: snapshot.scopeHash,
+      ownerSignedName: null,
+      ownerSignedAt: null,
+      contractorSignedName: null,
+      contractorSignedAt: null,
+      createdAt: updatedAt,
+    });
+    return "deleted_winner";
+  }
+
+  async confirmMilestoneIfSigned(
+    milestoneId: string,
+    jobId: string,
+    receiptTxid: string,
+    confirmedAt: string
+  ): Promise<"confirmed" | "signatures_required"> {
+    const ms = this.milestones.get(milestoneId);
+    const job = this.jobs.get(jobId);
+    if (!ms || ms.jobId !== jobId || !job || !job.ownerSignedName || !job.contractorSignedName) return "signatures_required";
+    ms.status = "confirmed_paid";
+    ms.receiptTxid = receiptTxid;
+    ms.confirmedAt = confirmedAt;
+    return "confirmed";
+  }
+
+  async updateJobDetailsForCompletion(
+    jobId: string,
+    fields: { title?: string; propertyOrVehicle?: string },
+    updatedAt: string
+  ): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    if (!job || !job.ownerSignedName || !job.contractorSignedName) return false;
+    if (fields.title !== undefined) job.title = fields.title;
+    if (fields.propertyOrVehicle !== undefined) job.propertyOrVehicle = fields.propertyOrVehicle;
+    job.status = "completed";
+    job.updatedAt = updatedAt;
+    return true;
   }
 
   async markShieldUnlocked(jobId: string, updatedAt: string): Promise<void> {

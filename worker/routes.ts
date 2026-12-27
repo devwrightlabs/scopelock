@@ -141,6 +141,30 @@ async function computeScopeHash(
   jobId: string,
   version: number,
   scope: ScopeDefinition,
+  agreement: Agreement
+): Promise<string> {
+  return sha256Hex(
+    JSON.stringify({
+      jobId,
+      version,
+      scope,
+      winningQuoteId: agreement.winningQuoteId,
+      winningQuoteTotal: agreement.winningQuoteTotal,
+      winningContractorName: agreement.winningContractorName,
+      winningContractorPiUsername: agreement.winningContractorPiUsername,
+    })
+  );
+}
+
+/**
+ * The previous hash format (PR #9): scope version, winning quote, and its total, without the
+ * winning contractor's name and Pi username. Used only to recognise hashes stored before the
+ * contractor identity was added, so existing signatures stay valid without a migration.
+ */
+async function computeLegacyScopeHash(
+  jobId: string,
+  version: number,
+  scope: ScopeDefinition,
   agreement: { winningQuoteId: string | null; winningQuoteTotal: number | null }
 ): Promise<string> {
   return sha256Hex(
@@ -154,11 +178,66 @@ async function computeScopeHash(
   );
 }
 
-async function agreementFor(repo: ScopeLockRepo, jobId: string, winningQuoteId: string | null | undefined) {
-  if (!winningQuoteId) return { winningQuoteId: null, winningQuoteTotal: null };
+type Agreement = {
+  winningQuoteId: string | null;
+  winningQuoteTotal: number | null;
+  winningContractorName: string | null;
+  winningContractorPiUsername: string | null;
+};
+
+const NO_AGREEMENT: Agreement = {
+  winningQuoteId: null,
+  winningQuoteTotal: null,
+  winningContractorName: null,
+  winningContractorPiUsername: null,
+};
+
+async function agreementFor(repo: ScopeLockRepo, jobId: string, winningQuoteId: string | null | undefined): Promise<Agreement> {
+  if (!winningQuoteId) return { ...NO_AGREEMENT };
   const quote = await repo.getQuote(winningQuoteId);
-  return { winningQuoteId, winningQuoteTotal: quote && quote.jobId === jobId ? quote.totalAmount : null };
+  if (!quote || quote.jobId !== jobId) return { ...NO_AGREEMENT, winningQuoteId };
+  return {
+    winningQuoteId,
+    winningQuoteTotal: quote.totalAmount,
+    winningContractorName: quote.contractorName,
+    winningContractorPiUsername: quote.contractorPiUsername,
+  };
 }
+
+/**
+ * Bring a stored hash written in the PR #9 format up to the current format, which also covers the
+ * winning contractor's name and Pi username. The stored hash is replaced only while it still equals
+ * the PR #9 hash of the job's current scope, version, winner, and total, and only the hash columns
+ * change, so signatures already given on that unchanged agreement are kept. Any other stored hash
+ * (already current, or no longer matching the stored agreement) is left alone.
+ */
+async function upgradeLegacyScopeHash(repo: ScopeLockRepo, jobId: string): Promise<void> {
+  const job = await repo.getJob(jobId);
+  if (!job) return;
+  const agreement = await agreementFor(repo, jobId, job.winningQuoteId);
+  const legacy = await computeLegacyScopeHash(jobId, job.scopeVersion, job.scope, agreement);
+  if (job.scopeHash !== legacy) return;
+  const current = await computeScopeHash(jobId, job.scopeVersion, job.scope, agreement);
+  if (current === legacy) return;
+  await repo.upgradeScopeHashFormat(
+    jobId,
+    { scopeVersion: job.scopeVersion, scopeHash: legacy, winningQuoteId: job.winningQuoteId ?? null },
+    current,
+    agreement.winningQuoteId
+      ? {
+          quoteId: agreement.winningQuoteId,
+          totalAmount: agreement.winningQuoteTotal ?? 0,
+          contractorName: agreement.winningContractorName ?? "",
+          contractorPiUsername: agreement.winningContractorPiUsername ?? "",
+        }
+      : null
+  );
+}
+
+const COMPLETED_WINNER_LOCKED =
+  "This job is completed, so its winning contractor can no longer be changed.";
+const SIGNATURES_REQUIRED_FOR_PAYMENT =
+  "Both parties must sign the current scope and agreed contractor before a payment can be confirmed or the job completed.";
 
 /**
  * Apply a winning-quote change. When the recorded winner actually changes, the job moves to a new
@@ -171,8 +250,9 @@ async function changeWinnerAndRequireResign(
   jobId: string,
   winningQuoteId: string | null,
   mode: "set" | "first" | "clear"
-): Promise<"applied" | "unchanged" | "missing_quote" | "would_go_negative"> {
+): Promise<"applied" | "unchanged" | "missing_quote" | "would_go_negative" | "completed" | "conflict"> {
   for (let attempt = 0; attempt < 5; attempt++) {
+    await upgradeLegacyScopeHash(repo, jobId);
     const job = await repo.getJob(jobId);
     if (!job) return "unchanged";
     const currentWinner = job.winningQuoteId ?? null;
@@ -191,7 +271,8 @@ async function changeWinnerAndRequireResign(
     );
     if (result !== "stale") return result;
   }
-  return "unchanged";
+  // Every attempt lost a race with another write, so the change was not applied.
+  return "conflict";
 }
 
 const RELOAD_TO_SIGN = "This page is out of date and did not say which scope version you saw. Please reload the page, review the latest scope and agreed price, and then sign.";
@@ -314,6 +395,7 @@ export async function handleApiRequest(
 
     if (method === "GET" && subAction === "") {
       await repo.incrementContractorLinkView(link.id);
+      await upgradeLegacyScopeHash(repo, link.jobId);
       const winningQuote = bundle.quotes.find((q) => q.id === bundle.job.winningQuoteId) || bundle.quotes[0] || null;
       return json({
         contractorLabel: link.contractorLabel,
@@ -494,7 +576,7 @@ export async function handleApiRequest(
     const now = new Date().toISOString();
     const jobId = generateId("job");
     const scope = createDefaultScope(category, body.title.trim());
-    const scopeHash = await computeScopeHash(jobId, 1, scope, { winningQuoteId: null, winningQuoteTotal: null });
+    const scopeHash = await computeScopeHash(jobId, 1, scope, NO_AGREEMENT);
 
     const job: Job = {
       id: jobId,
@@ -561,6 +643,9 @@ export async function handleApiRequest(
   }
 
   if (subPath === "" && method === "GET") {
+    // Show the current-format hash (which covers the winning contractor identity) so signers sign that hash.
+    // Only the hash columns change, and only for a hash stored in the PR #9 format; signatures are kept.
+    await upgradeLegacyScopeHash(repo, jobId);
     const bundle = await repo.getJobBundle(jobId);
     return json(bundle);
   }
@@ -578,12 +663,26 @@ export async function handleApiRequest(
     if (typeof body?.propertyOrVehicle === "string") details.propertyOrVehicle = body.propertyOrVehicle.trim();
     if (body?.status) details.status = body.status;
 
+    await upgradeLegacyScopeHash(repo, jobId);
+
     if (body && "winningQuoteId" in body) {
       const nextWinner = body.winningQuoteId ? body.winningQuoteId : null;
       // A real winner change also starts a new unsigned scope version whose hash covers the new winner and total.
       const changed = await changeWinnerAndRequireResign(repo, jobId, nextWinner, "set");
       if (changed === "missing_quote") {
         return json({ error: "Winning quote not found for this job." }, 404);
+      }
+      if (changed === "completed") {
+        return json({ error: COMPLETED_WINNER_LOCKED, code: "completed_job_winner_locked" }, 409);
+      }
+      if (changed === "conflict") {
+        return json(
+          {
+            error: "The winning quote could not be changed because the job kept changing. Please reload and try again.",
+            code: "winning_quote_change_conflict",
+          },
+          409
+        );
       }
       if (changed === "would_go_negative") {
         return json(
@@ -597,8 +696,25 @@ export async function handleApiRequest(
       }
     }
 
-    // Write only the fields this request changes so a concurrent winner change is not overwritten.
-    if (details.title !== undefined || details.propertyOrVehicle !== undefined || details.status !== undefined) {
+    // Completing a job is the final step, so it needs both signatures on the current agreement.
+    if (details.status === "completed") {
+      const beforeStatus = (await repo.getJob(jobId)) ?? job;
+      if (!beforeStatus.ownerSignedName || !beforeStatus.contractorSignedName) {
+        return json({ error: SIGNATURES_REQUIRED_FOR_PAYMENT, code: "signatures_required" }, 409);
+      }
+    }
+
+    if (details.status === "completed") {
+      // Set completed in one conditional write that requires both signatures on the stored row,
+      // so a winner change landing meanwhile cannot leave a completed job unsigned.
+      const done = await repo.updateJobDetailsForCompletion(
+        jobId,
+        { title: details.title, propertyOrVehicle: details.propertyOrVehicle },
+        now
+      );
+      if (!done) return json({ error: SIGNATURES_REQUIRED_FOR_PAYMENT, code: "signatures_required" }, 409);
+    } else if (details.title !== undefined || details.propertyOrVehicle !== undefined || details.status !== undefined) {
+      // Write only the fields this request changes so a concurrent winner change is not overwritten.
       await repo.updateJobDetails(jobId, details, now);
     }
     const updated = await repo.getJob(jobId);
@@ -671,7 +787,7 @@ export async function handleApiRequest(
       createdAt: new Date().toISOString(),
     };
     await repo.createQuote(quote);
-    if (!job.winningQuoteId) {
+    if (!job.winningQuoteId && job.status !== "completed") {
       // Set the winner only while none is recorded, and write only winning_quote_id.
       // Recording the first winner changes the agreed base, so it starts a new unsigned scope version.
       await changeWinnerAndRequireResign(repo, jobId, quote.id, "first");
@@ -690,27 +806,111 @@ export async function handleApiRequest(
       if (typeof body?.insuranceExpiry === "string") q.insuranceExpiry = body.insuranceExpiry.trim();
       if (typeof body?.insurancePhotoUrl === "string" || body?.insurancePhotoUrl === null) q.insurancePhotoUrl = body.insurancePhotoUrl;
       if (typeof body?.contractorPiUsername === "string") q.contractorPiUsername = body.contractorPiUsername.replace(/^@+/, "").trim();
+      if (typeof body?.contractorName === "string" && body.contractorName.trim()) q.contractorName = body.contractorName.trim();
       if (typeof body?.verifiedPro === "boolean") q.verifiedPro = body.verifiedPro;
-      await repo.updateQuote(q);
-      return json({ quote: q });
+
+      // If this edit changes the winning contractor's name or Pi username (who gets paid), the job moves
+      // to a new unsigned scope version in the same atomic write. Otherwise only the quote is saved.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await upgradeLegacyScopeHash(repo, jobId);
+        const stored = await repo.getQuote(q.id);
+        if (!stored || stored.jobId !== jobId) return json({ error: "Quote not found." }, 404);
+        const currentJob = await repo.getJob(jobId);
+        if (!currentJob) return json({ error: "Job not found." }, 404);
+        const isWinner = (currentJob.winningQuoteId ?? null) === q.id;
+        const identityChanged =
+          stored.contractorName !== q.contractorName || stored.contractorPiUsername !== q.contractorPiUsername;
+        const resign = isWinner && identityChanged;
+        if (resign && currentJob.status === "completed") {
+          return json({ error: COMPLETED_WINNER_LOCKED, code: "completed_job_winner_locked" }, 409);
+        }
+        const nextVersion = currentJob.scopeVersion + 1;
+        const nextHash = resign
+          ? await computeScopeHash(jobId, nextVersion, currentJob.scope, {
+              winningQuoteId: q.id,
+              winningQuoteTotal: stored.totalAmount,
+              winningContractorName: q.contractorName,
+              winningContractorPiUsername: q.contractorPiUsername,
+            })
+          : "";
+        const result = await repo.updateQuoteAndResignIfWinnerIdentityChanged(
+          q,
+          { contractorName: stored.contractorName, contractorPiUsername: stored.contractorPiUsername },
+          new Date().toISOString(),
+          {
+            scopeVersion: currentJob.scopeVersion,
+            scopeHash: currentJob.scopeHash,
+            winningQuoteId: currentJob.winningQuoteId ?? null,
+          },
+          resign ? { scopeVersion: nextVersion, scopeHash: nextHash, versionId: generateId("sv") } : null
+        );
+        if (result === "missing") return json({ error: "Quote not found." }, 404);
+        if (result === "completed") {
+          return json({ error: COMPLETED_WINNER_LOCKED, code: "completed_job_winner_locked" }, 409);
+        }
+        if (result !== "stale") {
+          const saved = (await repo.getQuote(q.id)) ?? q;
+          return json({ quote: saved });
+        }
+      }
+      return json(
+        {
+          error: "The quote could not be saved because the job kept changing. Please reload and try again.",
+          code: "quote_update_conflict",
+        },
+        409
+      );
     }
     if (method === "DELETE") {
-      const deleted = await repo.deleteQuoteUnlessNegativeCredit(q.id, jobId);
-      if (deleted === "missing") return json({ error: "Quote not found." }, 404);
-      if (deleted === "blocked") {
-        return json(
-          {
-            error: "This winning quote cannot be deleted because approved credits would leave the project total below zero.",
-            code: "winning_quote_delete_negative_total",
-          },
-          409
-        );
+      // Deleting the winning quote and starting the new unsigned scope version happen in one D1 batch,
+      // so the quote is never removed while the old signatures stay in place.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        await upgradeLegacyScopeHash(repo, jobId);
+        const currentJob = await repo.getJob(jobId);
+        if (!currentJob) return json({ error: "Job not found." }, 404);
+        const nextVersion = currentJob.scopeVersion + 1;
+        const nextHash = await computeScopeHash(jobId, nextVersion, currentJob.scope, NO_AGREEMENT);
+        let deleted: "deleted" | "deleted_winner" | "blocked" | "missing" | "completed" | "stale";
+        try {
+          deleted = await repo.deleteQuoteAndResignIfWinner(
+            q.id,
+            jobId,
+            new Date().toISOString(),
+            {
+              scopeVersion: currentJob.scopeVersion,
+              scopeHash: currentJob.scopeHash,
+              winningQuoteId: currentJob.winningQuoteId ?? null,
+            },
+            { scopeVersion: nextVersion, scopeHash: nextHash, versionId: generateId("sv") }
+          );
+        } catch {
+          return json(
+            { error: "The quote could not be deleted. Nothing was changed. Please try again.", code: "quote_delete_failed" },
+            500
+          );
+        }
+        if (deleted === "missing") return json({ error: "Quote not found." }, 404);
+        if (deleted === "blocked") {
+          return json(
+            {
+              error: "This winning quote cannot be deleted because approved credits would leave the project total below zero.",
+              code: "winning_quote_delete_negative_total",
+            },
+            409
+          );
+        }
+        if (deleted === "completed") {
+          return json({ error: COMPLETED_WINNER_LOCKED, code: "completed_job_winner_locked" }, 409);
+        }
+        if (deleted !== "stale") return json({ ok: true });
       }
-      // Clear the winner only if it still points at the deleted quote, touching only winning_quote_id,
-      // so a newer winner or status saved meanwhile is kept.
-      // If this clears the recorded winner, the agreed base changes, so start a new unsigned scope version.
-      await changeWinnerAndRequireResign(repo, jobId, q.id, "clear");
-      return json({ ok: true });
+      return json(
+        {
+          error: "The quote could not be deleted because the job kept changing. Nothing was changed. Please reload and try again.",
+          code: "quote_delete_conflict",
+        },
+        409
+      );
     }
   }
 
@@ -998,11 +1198,20 @@ export async function handleApiRequest(
     const ms = await repo.getMilestone(msConfirmMatch[1]);
     if (!ms || ms.jobId !== jobId) return json({ error: "Milestone not found." }, 404);
     const body = await readJson<{ receiptTxid?: string }>(request);
-    ms.status = "confirmed_paid";
-    ms.receiptTxid = (body?.receiptTxid || "direct-pi-confirmed").trim();
-    ms.confirmedAt = new Date().toISOString();
-    await repo.updateMilestone(ms);
-    return json({ milestone: ms });
+    await upgradeLegacyScopeHash(repo, jobId);
+    // A payment is confirmed only while both parties have signed the current scope version,
+    // so an in-progress job whose winner changed needs new signatures before final payment.
+    const confirmed = await repo.confirmMilestoneIfSigned(
+      ms.id,
+      jobId,
+      (body?.receiptTxid || "direct-pi-confirmed").trim(),
+      new Date().toISOString()
+    );
+    if (confirmed === "signatures_required") {
+      return json({ error: SIGNATURES_REQUIRED_FOR_PAYMENT, code: "signatures_required" }, 409);
+    }
+    const savedMs = (await repo.getMilestone(ms.id)) ?? ms;
+    return json({ milestone: savedMs });
   }
 
   return json({ error: "Not found." }, 404);

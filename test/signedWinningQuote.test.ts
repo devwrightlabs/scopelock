@@ -307,6 +307,8 @@ describe("Changed winning quote requires a new signature (local D1)", () => {
         scope: ctx.job.scope,
         winningQuoteId: second,
         winningQuoteTotal: 1400,
+        winningContractorName: "Best",
+        winningContractorPiUsername: "",
       })
     );
     // The stored scope may be normalized; compare against the stored scope JSON instead if needed.
@@ -320,6 +322,8 @@ describe("Changed winning quote requires a new signature (local D1)", () => {
         scope: storedScope,
         winningQuoteId: second,
         winningQuoteTotal: 1400,
+        winningContractorName: "Best",
+        winningContractorPiUsername: "",
       })
     );
     expect([expected, expectedStored]).toContain(row.scope_hash);
