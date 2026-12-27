@@ -85,6 +85,44 @@ export interface ScopeLockRepo {
   ): Promise<void>;
   /** Move a job from locked to in_progress, touching only the status. Leaves the winner and every other field as stored. */
   markLockedJobInProgress(jobId: string, updatedAt: string): Promise<void>;
+  /**
+   * Record the first winning quote only while the job still has none recorded.
+   * Touches only winning_quote_id, so a winner chosen by a concurrent request is never replaced
+   * and no other column is written from a stale copy.
+   */
+  assignFirstWinningQuoteIfNone(jobId: string, quoteId: string, updatedAt: string): Promise<boolean>;
+  /**
+   * Clear the winning quote only while it still points at this quote (used after that quote is deleted).
+   * Touches only winning_quote_id.
+   */
+  clearWinningQuoteIfMatches(jobId: string, quoteId: string, updatedAt: string): Promise<void>;
+  /** Mark the project shield unlocked. Touches only shield_unlocked. */
+  markShieldUnlocked(jobId: string, updatedAt: string): Promise<void>;
+  /**
+   * Save a scope revision: scope, version, hash, cleared signatures, and status locked -> quoting
+   * (decided from the stored status). Never writes winning_quote_id or shield_unlocked.
+   */
+  saveScopeRevision(
+    jobId: string,
+    revision: { scope: ScopeDefinition; scopeVersion: number; scopeHash: string },
+    updatedAt: string
+  ): Promise<void>;
+  /**
+   * Record one party's scope signature, touching only that party's signature columns and the status.
+   * Locking is decided from the stored row:
+   * - "both_signed_while_quoting": lock only when the other party has signed and the stored status is quoting.
+   * - "owner_signed": lock whenever the owner has signed (contractor link behavior).
+   * Never writes winning_quote_id, scope fields, or shield_unlocked.
+   */
+  recordScopeSignature(
+    jobId: string,
+    role: "owner" | "contractor",
+    signerName: string,
+    signedAt: string,
+    lockRule: "both_signed_while_quoting" | "owner_signed"
+  ): Promise<void>;
+  /** Copy the stored job signatures onto a scope version record, so a stale copy cannot restore an old signature. */
+  syncScopeVersionSignaturesFromJob(jobId: string, version: number): Promise<void>;
 
   listPhotos(jobId: string): Promise<ProgressPhoto[]>;
   createPhoto(photo: ProgressPhoto): Promise<ProgressPhoto>;
@@ -632,6 +670,90 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
       .run();
   }
 
+  async assignFirstWinningQuoteIfNone(jobId: string, quoteId: string, updatedAt: string): Promise<boolean> {
+    const res = await this.db
+      .prepare(
+        `UPDATE jobs SET winning_quote_id = ?, updated_at = ?
+         WHERE id = ? AND winning_quote_id IS NULL
+           AND EXISTS (SELECT 1 FROM quotes WHERE quotes.id = ? AND quotes.job_id = jobs.id)`
+      )
+      .bind(quoteId, updatedAt, jobId, quoteId)
+      .run();
+    return Boolean(res.meta?.changes);
+  }
+
+  async clearWinningQuoteIfMatches(jobId: string, quoteId: string, updatedAt: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE jobs SET winning_quote_id = NULL, updated_at = ? WHERE id = ? AND winning_quote_id = ?")
+      .bind(updatedAt, jobId, quoteId)
+      .run();
+  }
+
+  async markShieldUnlocked(jobId: string, updatedAt: string): Promise<void> {
+    await this.db
+      .prepare("UPDATE jobs SET shield_unlocked = 1, updated_at = ? WHERE id = ?")
+      .bind(updatedAt, jobId)
+      .run();
+  }
+
+  async saveScopeRevision(
+    jobId: string,
+    revision: { scope: ScopeDefinition; scopeVersion: number; scopeHash: string },
+    updatedAt: string
+  ): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE jobs SET
+           scope_json = ?,
+           scope_version = ?,
+           scope_hash = ?,
+           owner_signed_name = NULL,
+           owner_signed_at = NULL,
+           contractor_signed_name = NULL,
+           contractor_signed_at = NULL,
+           status = CASE WHEN status = 'locked' THEN 'quoting' ELSE status END,
+           updated_at = ?
+         WHERE id = ?`
+      )
+      .bind(JSON.stringify(revision.scope), revision.scopeVersion, revision.scopeHash, updatedAt, jobId)
+      .run();
+  }
+
+  async recordScopeSignature(
+    jobId: string,
+    role: "owner" | "contractor",
+    signerName: string,
+    signedAt: string,
+    lockRule: "both_signed_while_quoting" | "owner_signed"
+  ): Promise<void> {
+    const own = role === "owner" ? "owner" : "contractor";
+    const other = role === "owner" ? "contractor" : "owner";
+    const statusExpr =
+      lockRule === "owner_signed"
+        ? "CASE WHEN owner_signed_name IS NOT NULL AND owner_signed_name != '' THEN 'locked' ELSE status END"
+        : "CASE WHEN status = 'quoting' AND " + other + "_signed_name IS NOT NULL AND " + other + "_signed_name != '' THEN 'locked' ELSE status END";
+    await this.db
+      .prepare(
+        "UPDATE jobs SET " + own + "_signed_name = ?, " + own + "_signed_at = ?, status = " + statusExpr + ", updated_at = ? WHERE id = ?"
+      )
+      .bind(signerName, signedAt, signedAt, jobId)
+      .run();
+  }
+
+  async syncScopeVersionSignaturesFromJob(jobId: string, version: number): Promise<void> {
+    await this.db
+      .prepare(
+        `UPDATE scope_versions SET
+           owner_signed_name = (SELECT owner_signed_name FROM jobs WHERE jobs.id = scope_versions.job_id),
+           owner_signed_at = (SELECT owner_signed_at FROM jobs WHERE jobs.id = scope_versions.job_id),
+           contractor_signed_name = (SELECT contractor_signed_name FROM jobs WHERE jobs.id = scope_versions.job_id),
+           contractor_signed_at = (SELECT contractor_signed_at FROM jobs WHERE jobs.id = scope_versions.job_id)
+         WHERE job_id = ? AND version = ?`
+      )
+      .bind(jobId, version)
+      .run();
+  }
+
   async updateChangeOrder(co: ChangeOrder): Promise<void> {
     await this.db
       .prepare("UPDATE change_orders SET status=?, decision_note=?, decided_at=? WHERE id=?")
@@ -1081,6 +1203,81 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
     if (!job || job.status !== "locked") return;
     job.status = "in_progress";
     job.updatedAt = updatedAt;
+  }
+
+  async assignFirstWinningQuoteIfNone(jobId: string, quoteId: string, updatedAt: string): Promise<boolean> {
+    const job = this.jobs.get(jobId);
+    const quote = this.quotes.get(quoteId);
+    if (!job || job.winningQuoteId || !quote || quote.jobId !== jobId) return false;
+    job.winningQuoteId = quoteId;
+    job.updatedAt = updatedAt;
+    return true;
+  }
+
+  async clearWinningQuoteIfMatches(jobId: string, quoteId: string, updatedAt: string): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job || job.winningQuoteId !== quoteId) return;
+    job.winningQuoteId = null;
+    job.updatedAt = updatedAt;
+  }
+
+  async markShieldUnlocked(jobId: string, updatedAt: string): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    job.shieldUnlocked = true;
+    job.updatedAt = updatedAt;
+  }
+
+  async saveScopeRevision(
+    jobId: string,
+    revision: { scope: ScopeDefinition; scopeVersion: number; scopeHash: string },
+    updatedAt: string
+  ): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    job.scope = structuredClone(revision.scope);
+    job.scopeVersion = revision.scopeVersion;
+    job.scopeHash = revision.scopeHash;
+    job.ownerSignedName = null;
+    job.ownerSignedAt = null;
+    job.contractorSignedName = null;
+    job.contractorSignedAt = null;
+    if (job.status === "locked") job.status = "quoting";
+    job.updatedAt = updatedAt;
+  }
+
+  async recordScopeSignature(
+    jobId: string,
+    role: "owner" | "contractor",
+    signerName: string,
+    signedAt: string,
+    lockRule: "both_signed_while_quoting" | "owner_signed"
+  ): Promise<void> {
+    const job = this.jobs.get(jobId);
+    if (!job) return;
+    if (role === "owner") {
+      job.ownerSignedName = signerName;
+      job.ownerSignedAt = signedAt;
+    } else {
+      job.contractorSignedName = signerName;
+      job.contractorSignedAt = signedAt;
+    }
+    if (lockRule === "owner_signed") {
+      if (job.ownerSignedName) job.status = "locked";
+    } else if (job.ownerSignedName && job.contractorSignedName && job.status === "quoting") {
+      job.status = "locked";
+    }
+    job.updatedAt = signedAt;
+  }
+
+  async syncScopeVersionSignaturesFromJob(jobId: string, version: number): Promise<void> {
+    const job = this.jobs.get(jobId);
+    const ver = (this.scopeVersions.get(jobId) || []).find((v) => v.version === version);
+    if (!job || !ver) return;
+    ver.ownerSignedName = job.ownerSignedName ?? null;
+    ver.ownerSignedAt = job.ownerSignedAt ?? null;
+    ver.contractorSignedName = job.contractorSignedName ?? null;
+    ver.contractorSignedAt = job.contractorSignedAt ?? null;
   }
 
   async decideChangeOrderIfPending(
