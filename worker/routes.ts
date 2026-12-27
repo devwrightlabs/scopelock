@@ -301,20 +301,12 @@ export async function handleApiRequest(
       const signer = (body?.contractorName || link.contractorLabel || "").trim();
       if (!signer) return json({ error: "Contractor name is required to sign." }, 400);
       const now = new Date().toISOString();
-      bundle.job.contractorSignedName = signer;
-      bundle.job.contractorSignedAt = now;
-      if (bundle.job.ownerSignedName) {
-        bundle.job.status = "locked";
-      }
-      bundle.job.updatedAt = now;
-      await repo.updateJob(bundle.job);
-      await repo.updateLatestScopeVersionSignatures(bundle.job.id, bundle.job.scopeVersion, {
-        ownerSignedName: bundle.job.ownerSignedName,
-        ownerSignedAt: bundle.job.ownerSignedAt,
-        contractorSignedName: bundle.job.contractorSignedName,
-        contractorSignedAt: bundle.job.contractorSignedAt,
-      });
-      return json({ job: bundle.job });
+      // Write only the contractor signature and status, decided from the stored row,
+      // so a concurrent winner, owner signature, or status change is not overwritten.
+      await repo.recordScopeSignature(bundle.job.id, "contractor", signer, now, "owner_signed");
+      await repo.syncScopeVersionSignaturesFromJob(bundle.job.id, bundle.job.scopeVersion);
+      const signedJob = (await repo.getJob(bundle.job.id)) ?? bundle.job;
+      return json({ job: signedJob });
     }
 
     return json({ error: "Not found" }, 404);
@@ -386,9 +378,8 @@ export async function handleApiRequest(
       if (body?.jobId) {
         const job = await repo.getJob(body.jobId);
         if (job && job.ownerId === user.id) {
-          job.shieldUnlocked = true;
-          job.updatedAt = new Date().toISOString();
-          await repo.updateJob(job);
+          // Touch only shield_unlocked so a concurrent winner or status change is kept.
+          await repo.markShieldUnlocked(job.id, new Date().toISOString());
         }
       }
     }
@@ -599,9 +590,8 @@ export async function handleApiRequest(
     };
     await repo.createQuote(quote);
     if (!job.winningQuoteId) {
-      job.winningQuoteId = quote.id;
-      job.updatedAt = new Date().toISOString();
-      await repo.updateJob(job);
+      // Set the winner only while none is recorded, and write only winning_quote_id.
+      await repo.assignFirstWinningQuoteIfNone(jobId, quote.id, new Date().toISOString());
     }
     return json({ quote }, 201);
   }
@@ -633,10 +623,9 @@ export async function handleApiRequest(
           409
         );
       }
-      if (job.winningQuoteId === q.id) {
-        job.winningQuoteId = null;
-        await repo.updateJob(job);
-      }
+      // Clear the winner only if it still points at the deleted quote, touching only winning_quote_id,
+      // so a newer winner or status saved meanwhile is kept.
+      await repo.clearWinningQuoteIfMatches(jobId, q.id, new Date().toISOString());
       return json({ ok: true });
     }
   }
@@ -649,18 +638,9 @@ export async function handleApiRequest(
     const nextHash = await computeScopeHash(job.id, nextVersion, body.scope);
     const now = new Date().toISOString();
 
-    job.scope = body.scope;
-    job.scopeVersion = nextVersion;
-    job.scopeHash = nextHash;
-    // Any edit invalidates prior signatures so both parties re-approve the exact hashed version
-    job.ownerSignedName = null;
-    job.ownerSignedAt = null;
-    job.contractorSignedName = null;
-    job.contractorSignedAt = null;
-    if (job.status === "locked") job.status = "quoting";
-    job.updatedAt = now;
-
-    await repo.updateJob(job);
+    // Any edit invalidates prior signatures so both parties re-approve the exact hashed version.
+    // Write only the scope, signature, and status columns; the winner and shield flag stay as stored.
+    await repo.saveScopeRevision(job.id, { scope: body.scope, scopeVersion: nextVersion, scopeHash: nextHash }, now);
     const ver: ScopeVersionRecord = {
       id: generateId("sv"),
       jobId: job.id,
@@ -674,7 +654,8 @@ export async function handleApiRequest(
       createdAt: now,
     };
     await repo.addScopeVersion(ver);
-    return json({ job, scopeVersion: ver });
+    const revised = (await repo.getJob(job.id)) ?? job;
+    return json({ job: revised, scopeVersion: ver });
   }
 
   // Scope sign (owner or contractor)
@@ -685,25 +666,12 @@ export async function handleApiRequest(
     const role = body?.role === "contractor" ? "contractor" : "owner";
     const now = new Date().toISOString();
 
-    if (role === "owner") {
-      job.ownerSignedName = signerName;
-      job.ownerSignedAt = now;
-    } else {
-      job.contractorSignedName = signerName;
-      job.contractorSignedAt = now;
-    }
-    if (job.ownerSignedName && job.contractorSignedName && job.status === "quoting") {
-      job.status = "locked";
-    }
-    job.updatedAt = now;
-    await repo.updateJob(job);
-    await repo.updateLatestScopeVersionSignatures(job.id, job.scopeVersion, {
-      ownerSignedName: job.ownerSignedName,
-      ownerSignedAt: job.ownerSignedAt,
-      contractorSignedName: job.contractorSignedName,
-      contractorSignedAt: job.contractorSignedAt,
-    });
-    return json({ job });
+    // Write only this party's signature and the status, with locking decided from the stored row,
+    // so a concurrent signature by the other party, a newer winner, or a status change is kept.
+    await repo.recordScopeSignature(job.id, role, signerName, now, "both_signed_while_quoting");
+    await repo.syncScopeVersionSignaturesFromJob(job.id, job.scopeVersion);
+    const signed = (await repo.getJob(job.id)) ?? job;
+    return json({ job: signed });
   }
 
   // Contractor guest link create & revoke
