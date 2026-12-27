@@ -5,7 +5,6 @@
  */
 
 import type { ChangeOrder, Job, JobBundle, Milestone, PunchItem, Quote } from "./types.ts";
-import { usdToPi } from "./pegpay.ts";
 
 export interface PaymentReleaseCheck {
   stage: "quoting" | "unlocked_quote" | "locked";
@@ -156,15 +155,6 @@ export function paymentReleaseCheck(
     headline,
     detail,
   };
-}
-
-export function formatPiAmount(usdAmount: number, piUsdRate: number): string {
-  if (!Number.isFinite(piUsdRate) || piUsdRate <= 0 || !Number.isFinite(usdAmount)) {
-    return "Pi estimate unavailable";
-  }
-  if (usdAmount <= 0) return "0.00 Pi";
-  const pi = usdToPi(usdAmount, piUsdRate);
-  return pi.toFixed(2) + " Pi";
 }
 
 export interface WarrantyCallback {

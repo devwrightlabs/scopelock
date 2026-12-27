@@ -35,6 +35,9 @@ describe("shared currency display formatter", () => {
         PI_ESTIMATE_UNAVAILABLE
       );
       expect(piEstimateRateNotice(bad)).toContain("Pi estimate unavailable");
+      expect(piEstimateRateNotice(bad)).toBe("Pi estimate unavailable (current PegPay rate is unavailable)");
+      expect(piEstimateRateNotice(bad)).not.toContain("USD");
+      expect(piEstimateRateNotice(bad)).not.toContain("$");
     }
   });
 

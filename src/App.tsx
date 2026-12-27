@@ -339,6 +339,7 @@ export function App() {
                       winningQuote={winningQuote}
                       links={bundle.contractorLinks}
                       changeOrders={bundle.changeOrders}
+                      scopeVersions={bundle.scopeVersions}
                       driftAlerts={driftAlerts}
                       piUsdRate={piUsdRate > 0 ? piUsdRate : null}
                       latestShareUrl={latestShareUrl}

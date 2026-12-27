@@ -1,5 +1,6 @@
 import { useState } from "react";
-import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote } from "../../shared/types.ts";
+import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote, ScopeVersionRecord } from "../../shared/types.ts";
+import { ChangeRequestComparisonPanel } from "./ChangeRequestComparison.tsx";
 import { computeLockedTotal } from "../../shared/driftDetector.ts";
 import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
@@ -9,6 +10,7 @@ interface ChangeOrderShieldProps {
   winningQuote?: Quote;
   links: ContractorLink[];
   changeOrders: ChangeOrder[];
+  scopeVersions: ScopeVersionRecord[];
   driftAlerts: DriftAlert[];
   piUsdRate: number | null;
   latestShareUrl: string | null;
@@ -31,6 +33,7 @@ export function ChangeOrderShield({
   winningQuote,
   links,
   changeOrders,
+  scopeVersions,
   driftAlerts,
   piUsdRate,
   latestShareUrl,
@@ -204,6 +207,14 @@ export function ChangeOrderShield({
           </div>
         )}
       </div>
+
+      <ChangeRequestComparisonPanel
+        job={job}
+        winningQuote={winningQuote}
+        changeOrders={changeOrders}
+        scopeVersions={scopeVersions}
+        piUsdRate={piUsdRate}
+      />
 
       {/* Change Orders List & Owner Approve/Decline */}
       <div className="card stack">

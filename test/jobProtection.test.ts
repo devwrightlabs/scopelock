@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   addMonths,
   daysBetween,
-  formatPiAmount,
   isValidIsoDate,
   lockedJobTotalUsd,
   parseWarrantyRecord,
@@ -169,15 +168,6 @@ describe("final payment release check", () => {
     expect(check.holdbackUsd).toBe(0);
     expect(check.remainingUsd).toBe(600);
     expect(check.suggestedReleaseUsd).toBe(600);
-  });
-
-  it("formats amounts in Pi without a dollar sign or pi glyph, and handles invalid rates", () => {
-    const text = formatPiAmount(10, 0.05);
-    expect(text).toBe("200.00 Pi");
-    expect(text.includes("$")).toBe(false);
-    expect(text.includes("π")).toBe(false);
-    expect(formatPiAmount(10, 0)).toBe("Pi estimate unavailable");
-    expect(formatPiAmount(10, Number.NaN)).toBe("Pi estimate unavailable");
   });
 });
 
