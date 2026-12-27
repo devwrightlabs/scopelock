@@ -124,16 +124,21 @@ export const api = {
       method: "DELETE",
     }),
 
-  updateScope: (jobId: string, scope: ScopeDefinition) =>
+  updateScope: (jobId: string, scope: ScopeDefinition, loaded: { scopeVersion: number; scopeHash: string }) =>
     apiFetch<{ job: Job }>("/api/jobs/" + jobId + "/scope", {
       method: "PUT",
-      body: JSON.stringify({ scope }),
+      body: JSON.stringify({ scope, expectedScopeVersion: loaded.scopeVersion, expectedScopeHash: loaded.scopeHash }),
     }),
 
-  signScope: (jobId: string, role: "owner" | "contractor", signerName: string) =>
+  signScope: (
+    jobId: string,
+    role: "owner" | "contractor",
+    signerName: string,
+    seen: { scopeVersion: number; scopeHash: string }
+  ) =>
     apiFetch<{ job: Job }>("/api/jobs/" + jobId + "/scope/sign", {
       method: "POST",
-      body: JSON.stringify({ role, signerName }),
+      body: JSON.stringify({ role, signerName, scopeVersion: seen.scopeVersion, scopeHash: seen.scopeHash }),
     }),
 
   createContractorLink: (jobId: string, contractorLabel: string) =>
@@ -240,9 +245,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  contractorSignScope: (token: string, contractorName: string) =>
+  contractorSignScope: (token: string, contractorName: string, seen: { scopeVersion: number; scopeHash: string }) =>
     apiFetch<{ job: Job }>("/api/contractor/" + token + "/sign-scope", {
       method: "POST",
-      body: JSON.stringify({ contractorName }),
+      body: JSON.stringify({ contractorName, scopeVersion: seen.scopeVersion, scopeHash: seen.scopeHash }),
     }),
 };

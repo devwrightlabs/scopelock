@@ -125,7 +125,7 @@ describe("End-to-End Scope Versioning, Zero-Login Contractor Change Orders & Peg
       new Request("https://scopelock.test/api/jobs/" + job.id + "/scope/sign", {
         method: "POST",
         headers: authHeaders,
-        body: JSON.stringify({ role: "owner", signerName: "Owner Test" }),
+        body: JSON.stringify({ role: "owner", signerName: "Owner Test", scopeVersion: job.scopeVersion, scopeHash: job.scopeHash }),
       }),
       env,
       { repo }
@@ -136,6 +136,8 @@ describe("End-to-End Scope Versioning, Zero-Login Contractor Change Orders & Peg
         method: "PUT",
         headers: authHeaders,
         body: JSON.stringify({
+          expectedScopeVersion: job.scopeVersion,
+          expectedScopeHash: job.scopeHash,
           scope: {
             ...job.scope,
             included: ["50-gal Rheem tank", "City permit & inspection"],

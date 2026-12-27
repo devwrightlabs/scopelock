@@ -319,11 +319,29 @@ export function App() {
                         await refreshBundle(bundle.job.id);
                       }}
                       onUpdateScope={async (scope) => {
-                        await api.updateScope(bundle.job.id, scope);
+                        try {
+                          await api.updateScope(bundle.job.id, scope, {
+                            scopeVersion: bundle.job.scopeVersion,
+                            scopeHash: bundle.job.scopeHash,
+                          });
+                        } catch (e) {
+                          await refreshBundle(bundle.job.id);
+                          notify((e as Error).message);
+                          throw e;
+                        }
                         await refreshBundle(bundle.job.id);
                       }}
                       onSignScope={async (role, signerName) => {
-                        await api.signScope(bundle.job.id, role, signerName);
+                        try {
+                          await api.signScope(bundle.job.id, role, signerName, {
+                            scopeVersion: bundle.job.scopeVersion,
+                            scopeHash: bundle.job.scopeHash,
+                          });
+                        } catch (e) {
+                          await refreshBundle(bundle.job.id);
+                          notify((e as Error).message);
+                          return;
+                        }
                         await refreshBundle(bundle.job.id);
                         notify(role === "owner" ? "Owner signature recorded." : "Contractor signature recorded.");
                       }}

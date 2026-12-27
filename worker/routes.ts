@@ -124,6 +124,14 @@ async function readJson<T>(request: Request): Promise<T | null> {
   }
 }
 
+/** The scope version and hash the signer says they saw, or null when either is missing or invalid. */
+function readSeenScope(body: { scopeVersion?: number; scopeHash?: string } | null): { scopeVersion: number; scopeHash: string } | null {
+  const version = body?.scopeVersion;
+  const hash = typeof body?.scopeHash === "string" ? body.scopeHash.trim() : "";
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1 || !hash) return null;
+  return { scopeVersion: version, scopeHash: hash };
+}
+
 async function computeScopeHash(jobId: string, version: number, scope: ScopeDefinition): Promise<string> {
   return sha256Hex(JSON.stringify({ jobId, version, scope }));
 }
@@ -297,14 +305,26 @@ export async function handleApiRequest(
     }
 
     if (method === "POST" && subAction === "/sign-scope") {
-      const body = await readJson<{ contractorName?: string }>(request);
+      const body = await readJson<{ contractorName?: string; scopeVersion?: number; scopeHash?: string }>(request);
       const signer = (body?.contractorName || link.contractorLabel || "").trim();
       if (!signer) return json({ error: "Contractor name is required to sign." }, 400);
+      const seen = readSeenScope(body);
+      if (!seen) {
+        return json({ error: "The scope changed since you opened it. Please review the new scope before signing.", code: "scope_version_required" }, 409);
+      }
       const now = new Date().toISOString();
       // Write only the contractor signature and status, decided from the stored row,
       // so a concurrent winner, owner signature, or status change is not overwritten.
-      await repo.recordScopeSignature(bundle.job.id, "contractor", signer, now, "owner_signed");
-      await repo.syncScopeVersionSignaturesFromJob(bundle.job.id, bundle.job.scopeVersion);
+      // Record it only while the stored scope is still the version and hash the signer saw,
+      // and update that same version's history record in the same D1 batch.
+      const outcome = await repo.recordScopeSignature(bundle.job.id, "contractor", signer, now, "owner_signed", seen);
+      if (outcome === "stale") {
+        const current = (await repo.getJob(bundle.job.id)) ?? bundle.job;
+        return json(
+          { error: "The scope changed since you opened it. Please review the new scope before signing.", code: "scope_version_mismatch", scopeVersion: current.scopeVersion, scopeHash: current.scopeHash },
+          409
+        );
+      }
       const signedJob = (await repo.getJob(bundle.job.id)) ?? bundle.job;
       return json({ job: signedJob });
     }
@@ -632,15 +652,20 @@ export async function handleApiRequest(
 
   // Scope update (bumps version + recomputes SHA-256 hash + requires fresh dual sign-off!)
   if (subPath === "/scope" && method === "PUT") {
-    const body = await readJson<{ scope?: ScopeDefinition }>(request);
+    const body = await readJson<{ scope?: ScopeDefinition; expectedScopeVersion?: number; expectedScopeHash?: string }>(request);
     if (!body?.scope) return json({ error: "Scope definition is required." }, 400);
-    const nextVersion = job.scopeVersion + 1;
+    const staleEdit = "The scope changed since you opened it. Please reload and review the latest scope before saving.";
+    const expectedVersion = body.expectedScopeVersion;
+    const expectedHash = typeof body.expectedScopeHash === "string" ? body.expectedScopeHash.trim() : "";
+    if (typeof expectedVersion !== "number" || !Number.isInteger(expectedVersion) || expectedVersion < 1 || !expectedHash) {
+      return json({ error: staleEdit, code: "scope_version_required" }, 409);
+    }
+    const nextVersion = expectedVersion + 1;
     const nextHash = await computeScopeHash(job.id, nextVersion, body.scope);
     const now = new Date().toISOString();
 
     // Any edit invalidates prior signatures so both parties re-approve the exact hashed version.
     // Write only the scope, signature, and status columns; the winner and shield flag stay as stored.
-    await repo.saveScopeRevision(job.id, { scope: body.scope, scopeVersion: nextVersion, scopeHash: nextHash }, now);
     const ver: ScopeVersionRecord = {
       id: generateId("sv"),
       jobId: job.id,
@@ -653,23 +678,50 @@ export async function handleApiRequest(
       contractorSignedAt: null,
       createdAt: now,
     };
-    await repo.addScopeVersion(ver);
+    // Save only while the stored scope is still the version and hash the editor loaded, and add the
+    // history record in the same D1 batch, so two concurrent edits cannot create duplicate version numbers.
+    const saved = await repo.saveScopeRevision(
+      job.id,
+      { scope: body.scope, scopeVersion: nextVersion, scopeHash: nextHash },
+      now,
+      { scopeVersion: expectedVersion, scopeHash: expectedHash },
+      ver
+    );
+    if (saved === "stale") {
+      const current = (await repo.getJob(job.id)) ?? job;
+      return json(
+        { error: staleEdit, code: "scope_version_mismatch", scopeVersion: current.scopeVersion, scopeHash: current.scopeHash },
+        409
+      );
+    }
     const revised = (await repo.getJob(job.id)) ?? job;
     return json({ job: revised, scopeVersion: ver });
   }
 
   // Scope sign (owner or contractor)
   if (subPath === "/scope/sign" && method === "POST") {
-    const body = await readJson<{ role?: "owner" | "contractor"; signerName?: string }>(request);
+    const body = await readJson<{ role?: "owner" | "contractor"; signerName?: string; scopeVersion?: number; scopeHash?: string }>(request);
     const signerName = (body?.signerName || "").trim();
     if (!signerName) return json({ error: "Signer name is required." }, 400);
     const role = body?.role === "contractor" ? "contractor" : "owner";
+    const seen = readSeenScope(body);
+    if (!seen) {
+      return json({ error: "The scope changed since you opened it. Please review the new scope before signing.", code: "scope_version_required" }, 409);
+    }
     const now = new Date().toISOString();
 
     // Write only this party's signature and the status, with locking decided from the stored row,
     // so a concurrent signature by the other party, a newer winner, or a status change is kept.
-    await repo.recordScopeSignature(job.id, role, signerName, now, "both_signed_while_quoting");
-    await repo.syncScopeVersionSignaturesFromJob(job.id, job.scopeVersion);
+    // Record it only while the stored scope is still the version and hash the signer saw,
+    // and update that same version's history record in the same D1 batch.
+    const outcome = await repo.recordScopeSignature(job.id, role, signerName, now, "both_signed_while_quoting", seen);
+    if (outcome === "stale") {
+      const current = (await repo.getJob(job.id)) ?? job;
+      return json(
+        { error: "The scope changed since you opened it. Please review the new scope before signing.", code: "scope_version_mismatch", scopeVersion: current.scopeVersion, scopeHash: current.scopeHash },
+        409
+      );
+    }
     const signed = (await repo.getJob(job.id)) ?? job;
     return json({ job: signed });
   }

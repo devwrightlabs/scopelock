@@ -79,10 +79,25 @@ async function setup(opts: { lock?: boolean; totalAmount?: number } = {}) {
   const patch = (body: Record<string, unknown>) =>
     call("/api/jobs/" + job.id, { method: "PATCH", headers, body: JSON.stringify(body) });
   const delQuote = (id: string) => call("/api/jobs/" + job.id + "/quotes/" + id, { method: "DELETE", headers });
-  const sign = (role: "owner" | "contractor", signerName: string) =>
-    call("/api/jobs/" + job.id + "/scope/sign", { method: "POST", headers, body: JSON.stringify({ role, signerName }) });
-  const editScope = (scope: ScopeDefinition) =>
-    call("/api/jobs/" + job.id + "/scope", { method: "PUT", headers, body: JSON.stringify({ scope }) });
+  // Sign and edit as the app does: send the scope version and hash currently stored (what the page shows).
+  const currentScope = async () =>
+    (await db.prepare("SELECT scope_version, scope_hash FROM jobs WHERE id = ?").bind(job.id).first<{ scope_version: number; scope_hash: string }>())!;
+  const sign = async (role: "owner" | "contractor", signerName: string) => {
+    const cur = await currentScope();
+    return call("/api/jobs/" + job.id + "/scope/sign", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ role, signerName, scopeVersion: cur.scope_version, scopeHash: cur.scope_hash }),
+    });
+  };
+  const editScope = async (scope: ScopeDefinition) => {
+    const cur = await currentScope();
+    return call("/api/jobs/" + job.id + "/scope", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ scope, expectedScopeVersion: cur.scope_version, expectedScopeHash: cur.scope_hash }),
+    });
+  };
   const mkCo = async (priceDelta: number, description = "Adjustment") => {
     const res = await call("/api/jobs/" + job.id + "/change-orders", {
       method: "POST",
@@ -113,7 +128,7 @@ async function setup(opts: { lock?: boolean; totalAmount?: number } = {}) {
     return row!;
   };
 
-  return { db, repo, call, headers, jobId: job.id, scope: job.scope, quoteId, addQuote, patch, delQuote, sign, editScope, mkCo, decide, stored };
+  return { db, repo, call, headers, jobId: job.id, scope: job.scope, currentScope, quoteId, addQuote, patch, delQuote, sign, editScope, mkCo, decide, stored };
 }
 
 /** Run `change` once, right before the named repo method writes. */
@@ -303,10 +318,11 @@ describe("Signing, scope edits, and shield unlock keep newer winners (local D1)"
     };
     const a = beforeWrite(ctx.repo, "recordScopeSignature", inject);
     const b = beforeWrite(ctx.repo, "updateJob", inject);
+    const cur = (await ctx.db.prepare("SELECT scope_version, scope_hash FROM jobs WHERE id = ?").bind(ctx.jobId).first<{ scope_version: number; scope_hash: string }>())!;
     const res = await ctx.call("/api/contractor/" + shareToken + "/sign-scope", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ contractorName: "Ace Signer" }),
+      body: JSON.stringify({ contractorName: "Ace Signer", scopeVersion: cur.scope_version, scopeHash: cur.scope_hash }),
     });
     expect(res.status).toBe(200);
     expect(a.fired || b.fired).toBe(true);
