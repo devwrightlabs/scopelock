@@ -599,7 +599,17 @@ export async function handleApiRequest(
       return json({ quote: q });
     }
     if (method === "DELETE") {
-      await repo.deleteQuote(q.id);
+      const deleted = await repo.deleteQuoteUnlessNegativeCredit(q.id, jobId);
+      if (deleted === "missing") return json({ error: "Quote not found." }, 404);
+      if (deleted === "blocked") {
+        return json(
+          {
+            error: "This winning quote cannot be deleted because approved credits would leave the project total below zero.",
+            code: "winning_quote_delete_negative_total",
+          },
+          409
+        );
+      }
       if (job.winningQuoteId === q.id) {
         job.winningQuoteId = null;
         await repo.updateJob(job);
@@ -776,7 +786,14 @@ export async function handleApiRequest(
     co.status = body.decision;
     co.decisionNote = (body.note || "").trim();
     co.decidedAt = new Date().toISOString();
-    await repo.updateChangeOrder(co);
+    const decided = await repo.decideChangeOrderIfPending(co);
+    if (decided === "not_pending") {
+      const latest = await repo.getChangeOrder(co.id);
+      return json({ error: "Change order has already been decided (" + (latest?.status || "unknown") + ")." }, 409);
+    }
+    if (decided === "would_go_negative") {
+      return json({ error: CREDIT_EXCEEDS_TOTAL_MESSAGE, code: "credit_exceeds_total" }, 409);
+    }
     if (body.decision === "approved" && job.status === "locked") {
       job.status = "in_progress";
       job.updatedAt = co.decidedAt;

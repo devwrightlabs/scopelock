@@ -6,6 +6,9 @@ import {
   CREDIT_EXCEEDS_TOTAL_MESSAGE,
   creditExceedsProjectTotal,
   currentProjectTotal,
+  isScopeLockedForTotals,
+  projectTotalSummaryLabel,
+  selectedWinningQuote,
 } from "../../shared/changeRequestComparison.ts";
 import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
@@ -53,6 +56,9 @@ export function ChangeOrderShield({
 }: ChangeOrderShieldProps) {
   const totals = computeLockedTotal(winningQuote, changeOrders);
   const creditCheckTotal = currentProjectTotal(job, quotes, changeOrders);
+  const scopeLocked = isScopeLockedForTotals(job, quotes, changeOrders);
+  const recordedWinningQuote = selectedWinningQuote(job, quotes);
+  const totalSummaryLabel = projectTotalSummaryLabel(scopeLocked, Boolean(recordedWinningQuote));
   const [linkLabel, setLinkLabel] = useState(winningQuote?.contractorName || "Contractor");
   const [showDraft, setShowDraft] = useState(false);
   const [desc, setDesc] = useState("");
@@ -105,7 +111,7 @@ export function ChangeOrderShield({
       <div className="card-dark stack" style={{ gap: 8 }}>
         <div className="row-between">
           <span style={{ fontSize: 12, color: "#94a3b8", textTransform: "uppercase", fontWeight: 700 }}>
-            Locked Project Total (est. at current rate)
+            {totalSummaryLabel} (est. at current rate)
           </span>
           <span className="badge badge-ok">Scope v{job.scopeVersion}</span>
         </div>

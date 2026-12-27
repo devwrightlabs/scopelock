@@ -54,6 +54,19 @@ export interface ScopeLockRepo {
   getChangeOrder(coId: string): Promise<ChangeOrder | null>;
   createChangeOrder(co: ChangeOrder): Promise<ChangeOrder>;
   updateChangeOrder(co: ChangeOrder): Promise<void>;
+  /**
+   * Apply a decision only while the change order is still pending.
+   * Approving a credit is refused when the resulting project total would be negative.
+   * The check and the write happen in one conditional update so concurrent decisions cannot overwrite each other.
+   */
+  decideChangeOrderIfPending(
+    co: ChangeOrder
+  ): Promise<"applied" | "not_pending" | "would_go_negative">;
+  /**
+   * Delete a quote, but refuse when it is the winning quote and approved credits
+   * would leave the project total below zero once that quote is gone.
+   */
+  deleteQuoteUnlessNegativeCredit(quoteId: string, jobId: string): Promise<"deleted" | "blocked" | "missing">;
 
   listPhotos(jobId: string): Promise<ProgressPhoto[]>;
   createPhoto(photo: ProgressPhoto): Promise<ProgressPhoto>;
@@ -544,6 +557,75 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
       .run();
   }
 
+  async decideChangeOrderIfPending(
+    co: ChangeOrder
+  ): Promise<"applied" | "not_pending" | "would_go_negative"> {
+    const res = await this.db
+      .prepare(
+        `UPDATE change_orders
+         SET status = ?, decision_note = ?, decided_at = ?
+         WHERE id = ?
+           AND status = 'pending'
+           AND (
+             ? <> 'approved'
+             OR ROUND(
+               COALESCE((
+                 SELECT q.total_amount
+                 FROM jobs j
+                 JOIN quotes q ON q.id = j.winning_quote_id
+                 WHERE j.id = change_orders.job_id
+               ), 0)
+               + COALESCE((
+                 SELECT SUM(c2.price_delta)
+                 FROM change_orders c2
+                 WHERE c2.job_id = change_orders.job_id
+                   AND c2.status = 'approved'
+               ), 0)
+               + price_delta
+             , 2) >= 0
+           )`
+      )
+      .bind(co.status, co.decisionNote, co.decidedAt || null, co.id, co.status)
+      .run();
+    if (res.meta?.changes) return "applied";
+    const current = await this.getChangeOrder(co.id);
+    if (!current || current.status !== "pending") return "not_pending";
+    return "would_go_negative";
+  }
+
+  async deleteQuoteUnlessNegativeCredit(
+    quoteId: string,
+    jobId: string
+  ): Promise<"deleted" | "blocked" | "missing"> {
+    const existing = await this.getQuote(quoteId);
+    if (!existing || existing.jobId !== jobId) return "missing";
+    const res = await this.db
+      .prepare(
+        `DELETE FROM quotes
+         WHERE id = ?
+           AND job_id = ?
+           AND NOT (
+             EXISTS (
+               SELECT 1 FROM jobs
+               WHERE jobs.id = quotes.job_id
+                 AND jobs.winning_quote_id = quotes.id
+             )
+             AND ROUND(COALESCE((
+               SELECT SUM(price_delta)
+               FROM change_orders
+               WHERE change_orders.job_id = quotes.job_id
+                 AND change_orders.status = 'approved'
+             ), 0), 2) < 0
+           )`
+      )
+      .bind(quoteId, jobId)
+      .run();
+    if (res.meta?.changes) return "deleted";
+    const still = await this.getQuote(quoteId);
+    if (!still) return "missing";
+    return "blocked";
+  }
+
   async listPhotos(jobId: string): Promise<ProgressPhoto[]> {
     const res = await this.db
       .prepare("SELECT * FROM progress_photos WHERE job_id = ? ORDER BY taken_at DESC")
@@ -874,6 +956,52 @@ export class MemoryScopeLockRepo implements ScopeLockRepo {
   }
   async updateChangeOrder(co: ChangeOrder): Promise<void> {
     this.changeOrders.set(co.id, structuredClone(co));
+  }
+
+  async decideChangeOrderIfPending(
+    co: ChangeOrder
+  ): Promise<"applied" | "not_pending" | "would_go_negative"> {
+    const current = this.changeOrders.get(co.id);
+    if (!current || current.status !== "pending") return "not_pending";
+    if (co.status === "approved") {
+      const job = this.jobs.get(current.jobId);
+      const winning = job?.winningQuoteId ? this.quotes.get(job.winningQuoteId) : undefined;
+      const base = winning?.totalAmount ?? 0;
+      let approved = 0;
+      for (const other of this.changeOrders.values()) {
+        if (other.jobId === current.jobId && other.status === "approved") approved += other.priceDelta;
+      }
+      const next = Math.round((base + approved + current.priceDelta) * 100) / 100;
+      if (next < 0) return "would_go_negative";
+    }
+    this.changeOrders.set(
+      co.id,
+      structuredClone({
+        ...current,
+        status: co.status,
+        decisionNote: co.decisionNote,
+        decidedAt: co.decidedAt,
+      })
+    );
+    return "applied";
+  }
+
+  async deleteQuoteUnlessNegativeCredit(
+    quoteId: string,
+    jobId: string
+  ): Promise<"deleted" | "blocked" | "missing"> {
+    const quote = this.quotes.get(quoteId);
+    if (!quote || quote.jobId !== jobId) return "missing";
+    const job = this.jobs.get(jobId);
+    if (job?.winningQuoteId === quoteId) {
+      let approved = 0;
+      for (const other of this.changeOrders.values()) {
+        if (other.jobId === jobId && other.status === "approved") approved += other.priceDelta;
+      }
+      if (Math.round(approved * 100) / 100 < 0) return "blocked";
+    }
+    this.quotes.delete(quoteId);
+    return "deleted";
   }
   async listPhotos(jobId: string): Promise<ProgressPhoto[]> {
     return [...this.photos.values()].filter((p) => p.jobId === jobId).sort((a, b) => b.takenAt.localeCompare(a.takenAt));
