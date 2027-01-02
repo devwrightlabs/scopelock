@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { Job, Quote, ScopeDefinition, ScopeVersionRecord } from "../../shared/types.ts";
 import { buildNegotiationScript, detectPartsMarkupOutliers } from "../../shared/quoteParser.ts";
 import { generateScopeOfWorkPdf } from "../../shared/pdfGenerator.ts";
-import { formatPiEstimate, piEstimateRateNotice, preserveUnchangedAmount } from "../../shared/currencyDisplay.ts";
+import { formatStoredPi, piEstimateRateNotice, preserveUnchangedAmount } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl, triggerPdfDownload } from "../lib/hash.ts";
 
 interface ScopeKitProps {
@@ -257,12 +257,12 @@ export function ScopeKit({
           <div className="field">
             <label htmlFor="all-cap">Allowance Cap (reference amount)</label>
             <input id="all-cap" className="input" type="number" min="0" value={allowanceCap} onChange={(e) => setAllowanceCap(e.target.value)} />
-            <div className="tiny">Pi estimate at the live rate: {formatPiEstimate(preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }), piUsdRate)}</div>
+            <div className="tiny">{preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }) === job.scope.allowanceCapUsd && job.scope.piAllowances?.cap ? "Saved Pi: " : "Pi estimate at the live rate: "}{formatStoredPi(preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }) === job.scope.allowanceCapUsd ? job.scope.piAllowances?.cap : undefined, preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })}</div>
           </div>
           <div className="field">
             <label htmlFor="all-used">Allowance Used (reference amount)</label>
             <input id="all-used" className="input" type="number" min="0" value={allowanceUsed} onChange={(e) => setAllowanceUsed(e.target.value)} />
-            <div className="tiny">Pi estimate at the live rate: {formatPiEstimate(preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }), piUsdRate)} • {piEstimateRateNotice(piUsdRate)}</div>
+            <div className="tiny">{preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }) === job.scope.allowanceUsedUsd && job.scope.piAllowances?.used ? "Saved Pi: " : "Pi estimate at the live rate: "}{formatStoredPi(preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }) === job.scope.allowanceUsedUsd ? job.scope.piAllowances?.used : undefined, preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })} • {piEstimateRateNotice(piUsdRate)}</div>
           </div>
         </div>
 

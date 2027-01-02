@@ -91,6 +91,9 @@ export async function verifyPiUx(browser, baseUrl, shotDir) {
 
       await page.getByTestId("load-sample-quotes-btn").click();
       await page.getByTestId("quote-comparison-matrix").waitFor({ state: "visible" });
+      // The matrix appears after the first sample; audit after both samples finish loading.
+      await page.getByText("Side-by-Side Comparison Matrix (2 Bids)", { exact: true }).waitFor({ state: "visible" });
+      await page.getByTestId("sticky-go-scope-btn").waitFor({ state: "visible" });
       await auditScreen(page, "Quote X-Ray " + tag);
 
       // Item 6: quote card shows the Pi total before the contractor name.

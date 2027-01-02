@@ -16,6 +16,7 @@ export interface PaymentReleaseCheck {
   remainingUsd: number;
   holdbackUsd: number;
   suggestedReleaseUsd: number;
+  holdbackRatio?: number;
   ready: boolean;
   headline: string;
   detail: string;
@@ -151,6 +152,7 @@ export function paymentReleaseCheck(
     remainingUsd,
     holdbackUsd,
     suggestedReleaseUsd,
+    holdbackRatio: blocked ? pct / 100 : 0,
     ready,
     headline,
     detail,

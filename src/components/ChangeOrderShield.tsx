@@ -12,7 +12,7 @@ import {
   projectTotalSummaryLabel,
   selectedWinningQuote,
 } from "../../shared/changeRequestComparison.ts";
-import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, formatStoredPi, formatPiValue, projectTotalPi, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
 
 interface ChangeOrderShieldProps {
@@ -115,15 +115,15 @@ export function ChangeOrderShield({
       <div className="card-dark stack" style={{ gap: 8 }}>
         <div className="row-between">
           <span style={{ fontSize: 12, color: "#94a3b8", textTransform: "uppercase", fontWeight: 700 }}>
-            {totalSummaryLabel} (est. at current rate)
+            {totalSummaryLabel} ({recordedWinningQuote?.piAmounts ? (totals.approvedDelta ? "saved Pi quote + live estimate for changes" : "Pi recorded with quote") : "est. at current rate"})
           </span>
           <span className="badge badge-ok">Scope v{job.scopeVersion}</span>
         </div>
         <div style={{ fontSize: 28, fontWeight: 800 }} data-testid="locked-project-total">
-          {formatPiEstimate(totals.lockedTotal, piUsdRate)}
+          {recordedWinningQuote?.piAmounts ? formatPiValue(projectTotalPi(recordedWinningQuote, [totals.approvedDelta], piUsdRate)) : formatPiEstimate(totals.lockedTotal, piUsdRate)}
         </div>
         <div className="row" style={{ gap: 16, fontSize: 12.5, color: "#cbd5e1" }}>
-          <span>Base: {formatPiEstimate(totals.baseTotal, piUsdRate)}</span>
+          <span>Base: {formatStoredPi(recordedWinningQuote?.piAmounts?.total, totals.baseTotal, piUsdRate)}</span>
           <span>Approved COs: {formatPiEstimate(totals.approvedDelta, piUsdRate, { signed: true })}</span>
           {totals.pendingDelta !== 0 && (
             <span style={{ color: "#fbbf24" }}>

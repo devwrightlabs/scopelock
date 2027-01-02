@@ -538,6 +538,7 @@ export function App() {
                   <PegPayPanel
                     user={user}
                     job={bundle.job}
+                    bundle={bundle}
                     winningQuote={winningQuote}
                     milestones={bundle.milestones}
                     piUsdRate={piUsdRate}

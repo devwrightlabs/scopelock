@@ -1,7 +1,7 @@
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { Job, Quote } from "../../shared/types.ts";
-import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, formatStoredPi, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import {
   SAMPLE_QUOTES_BY_DOMAIN,
   detectPartsMarkupOutliers,
@@ -48,7 +48,7 @@ export function QuoteXRay({
   const [err, setErr] = useState<string | null>(null);
 
   const outliers = detectPartsMarkupOutliers(quotes);
-  const livePreview = rawText.trim() ? parseQuoteText(rawText, job.category) : null;
+  const livePreview = rawText.trim() ? parseQuoteText(rawText, job.category, piUsdRate) : null;
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -213,7 +213,7 @@ export function QuoteXRay({
           <strong>Parts Markup Outlier Detected</strong>
           {outliers.map((o) => (
             <div key={o.quoteId} style={{ fontSize: 13 }}>
-              {o.contractorName} quoted <strong>{formatPiEstimate(o.partsTotal, piUsdRate)}</strong> for parts —{" "}
+              {o.contractorName} quoted <strong>{formatStoredPi(quotes.find((q) => q.id === o.quoteId)?.piAmounts?.parts, o.partsTotal, piUsdRate)}</strong> for parts —{" "}
               <strong>+{o.markupPercent}% ({formatPiEstimate(o.dollarDiff, piUsdRate, { signed: true })})</strong> above peer benchmark ({formatPiEstimate(o.benchmarkParts, piUsdRate, { withEstimateTag: true })}).
             </div>
           ))}
@@ -236,7 +236,7 @@ export function QuoteXRay({
                     <th>Metric</th>
                     {quotes.map((q) => (
                       <th key={q.id}>
-                        <div className="quote-card-price">{formatPiEstimate(q.totalAmount, piUsdRate)}</div>
+                        <div className="quote-card-price">{formatStoredPi(q.piAmounts?.total, q.totalAmount, piUsdRate)}</div>
                         {q.contractorName}
                         {q.id === job.winningQuoteId && (
                           <div style={{ marginTop: 8 }}>
@@ -254,7 +254,7 @@ export function QuoteXRay({
                       const out = outliers.find((o) => o.quoteId === q.id);
                       return (
                         <td key={q.id}>
-                          {formatPiEstimate(q.partsTotal, piUsdRate)}
+                          {formatStoredPi(q.piAmounts?.parts, q.partsTotal, piUsdRate)}
                           {out && (
                             <div style={{ marginTop: 8 }}>
                               <span className="badge badge-high">+{out.markupPercent}% markup</span>
@@ -267,7 +267,7 @@ export function QuoteXRay({
                   <tr>
                     <td>Labor</td>
                     {quotes.map((q) => (
-                      <td key={q.id}>{formatPiEstimate(q.laborTotal, piUsdRate)}</td>
+                      <td key={q.id}>{formatStoredPi(q.piAmounts?.labor, q.laborTotal, piUsdRate)}</td>
                     ))}
                   </tr>
                   <tr>
@@ -302,14 +302,14 @@ export function QuoteXRay({
               <div className="row-between">
                 <div>
                   <div className="quote-card-price" data-testid={"quote-card-price-" + q.id}>
-                    {formatPiEstimate(q.totalAmount, piUsdRate, { withEstimateTag: true })}
+                    {formatStoredPi(q.piAmounts?.total, q.totalAmount, piUsdRate, { withEstimateTag: true })}
                   </div>
                   <div className="h3" style={{ margin: 0 }}>
                     {q.contractorName}{" "}
                     {q.verifiedPro && <span className="badge badge-ok">Verified Pro</span>}
                   </div>
                   <div className="tiny">
-                    Parts {formatPiEstimate(q.partsTotal, piUsdRate)} • Labor {formatPiEstimate(q.laborTotal, piUsdRate)}
+                    Parts {formatStoredPi(q.piAmounts?.parts, q.partsTotal, piUsdRate)} • Labor {formatStoredPi(q.piAmounts?.labor, q.laborTotal, piUsdRate)}
                   </div>
                 </div>
                 <div className="row">

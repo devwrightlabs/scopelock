@@ -1,13 +1,16 @@
 import { StickyCta } from "./StickyCta.tsx";
 import { ActionErrors, useActions } from "./Actions.tsx";
+import { FinalPaymentRequest } from "./FinalPaymentRequest.tsx";
+import { milestonePaymentPi } from "../../shared/finalPayment.ts";
 import { useEffect, useRef, useState } from "react";
-import type { Job, Milestone, Quote, User } from "../../shared/types.ts";
+import type { Job, JobBundle, Milestone, Quote, User } from "../../shared/types.ts";
 import {
   PEGPAY_OFFERS,
   buildDirectPaymentRequestCard,
 } from "../../shared/pegpay.ts";
 import {
   formatPiEstimate,
+  formatPiValue,
   isValidPiUsdRate,
   piEstimateRateNotice,
 } from "../../shared/currencyDisplay.ts";
@@ -17,6 +20,7 @@ interface PegPayPanelProps {
   user: User;
   job: Job;
   winningQuote?: Quote;
+  bundle: JobBundle;
   milestones: Milestone[];
   piUsdRate: number;
   onUnlockOffer: (offerId: "project_shield" | "pro_contractor") => Promise<void>;
@@ -43,6 +47,7 @@ export function PegPayPanel({
   user,
   job,
   winningQuote,
+  bundle,
   milestones,
   piUsdRate,
   onUnlockOffer,
@@ -92,6 +97,8 @@ export function PegPayPanel({
 
   return (
     <div className="stack">
+      {winningQuote && <FinalPaymentRequest bundle={bundle} />}
+
       {/* Platform Unlocks via Public PegPay SDK (Pi-Only Display) */}
       <div className="card stack">
         <div className="row-between">
@@ -251,7 +258,7 @@ export function PegPayPanel({
             </div>
           </div>
           <button type="submit" className="btn btn-secondary btn-full" disabled={busy} data-testid="create-milestone-btn">
-            Create Direct Payment-Request Card ({formatPiEstimate(Number(msAmount) || 0, validRate)})
+            Create Direct Payment-Request Card ({formatPiValue(milestonePaymentPi(winningQuote, bundle.changeOrders, { amountUsd: Math.max(1, Math.round((Number(msAmount) || 0) * 100) / 100) }, validRate).pi)})
           </button>
         </form>
 
@@ -271,16 +278,19 @@ export function PegPayPanel({
         )}
 
         {milestones.map((m) => {
-          const card = validRate
+          const selected = milestonePaymentPi(winningQuote, bundle.changeOrders, m, validRate);
+          const card = selected.pi !== null
             ? buildDirectPaymentRequestCard({
                 contractorPiUsername: m.contractorPiUsername,
                 amountUsd: m.amountUsd,
                 jobTitle: job.title,
                 milestoneTitle: m.title,
-                piUsdRate: validRate,
+                exactPi: selected.pi,
               })
             : null;
-          const displayPi = formatPiEstimate(m.amountUsd, validRate, { withEstimateTag: true });
+          const displayPi = selected.stored
+            ? formatPiValue(selected.pi)
+            : formatPiEstimate(m.amountUsd, validRate, { withEstimateTag: true });
           return (
             <div
               key={m.id}
@@ -294,6 +304,12 @@ export function PegPayPanel({
                   {m.status === "confirmed_paid" ? "Receipt Confirmed" : "Direct Pay Ready"}
                 </span>
               </div>
+              {selected.changesPi !== null && winningQuote?.piAmounts && (
+                <div className="tiny">
+                  Saved quote {formatPiValue(winningQuote.piAmounts.total.pi)}; approved change orders{" "}
+                  {formatPiValue(selected.changesPi, { signed: true, withEstimateTag: true })}
+                </div>
+              )}
               <div className="row" style={{ alignItems: "center", gap: 16, flexWrap: "nowrap" }}>
                 <div style={{ border: "1px solid #e2e8f0", borderRadius: 8, padding: 8, background: "#fff" }}>
                   {card ? <MiniQrSvg payload={card.piPayUri} /> : null}

@@ -2,7 +2,7 @@ import { StickyCta } from "./StickyCta.tsx";
 import { ActionErrors, useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { ChangeOrder, Job, Quote } from "../../shared/types.ts";
-import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, formatStoredPi, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { api } from "../lib/api.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
 import { ScopeLockLogo } from "./Logo.tsx";
@@ -137,7 +137,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
               <span className="badge badge-info" style={{ alignSelf: "flex-start" }}>Zero-Login Portal</span>
               <div className="h2" style={{ margin: 0, color: "#fff" }}>{job.title}</div>
               <div style={{ fontSize: 12.5, color: "#cbd5e1" }}>
-                Scope v{job.scopeVersion} • Agreed Base: {formatPiEstimate(winningQuote?.totalAmount ?? 0, rate, { withEstimateTag: true })}
+                Scope v{job.scopeVersion} • Agreed Base: {formatStoredPi(winningQuote?.piAmounts?.total, winningQuote?.totalAmount ?? 0, rate, { withEstimateTag: true })}
               </div>
               <div className="mono" style={{ color: "#94a3b8" }}>SHA-256: {job.scopeHash.slice(0, 28)}...</div>
             </div>
