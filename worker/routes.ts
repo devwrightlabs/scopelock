@@ -21,6 +21,7 @@ import {
 import { DEFAULT_PI_USD_RATE, PEGPAY_OFFERS, usdToPi } from "../shared/pegpay.ts";
 import {
   buildSessionCookie,
+  clearSessionCookie,
   createSessionToken,
   extractTokenFromRequest,
   sanitizeUser,
@@ -288,7 +289,7 @@ export async function handleApiRequest(
     return json(
       { ok: true },
       200,
-      { "Set-Cookie": "scopelock_session=; Path=/; HttpOnly; Max-Age=0" }
+      { "Set-Cookie": clearSessionCookie(request.url) }
     );
   }
 

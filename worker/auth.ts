@@ -93,6 +93,12 @@ export function buildSessionCookie(token: string, requestUrl: string): string {
   return isHttps ? base + "; SameSite=None; Secure" : base + "; SameSite=Lax";
 }
 
+export function clearSessionCookie(requestUrl: string): string {
+  const isHttps = requestUrl.startsWith("https://");
+  const base = "scopelock_session=; Path=/; HttpOnly; Max-Age=0";
+  return isHttps ? base + "; SameSite=None; Secure" : base + "; SameSite=Lax";
+}
+
 export async function verifyPiAccessToken(
   accessToken: string,
   env: AuthEnv,
