@@ -1,17 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleFetch } from "../worker/app.ts";
+import { buildSessionCookie } from "../worker/auth.ts";
 import { MemoryScopeLockRepo } from "../worker/db.ts";
 import type { WorkerEnv } from "../worker/routes.ts";
 
 function cookieJar() {
   const jar = new Map<string, string>();
+  const writes: string[] = [];
   return {
     jar,
+    writes,
     document: {
       get cookie() {
         return [...jar].map(([k, v]) => k + "=" + v).join("; ");
       },
       set cookie(value: string) {
+        writes.push(value);
         const [pair, ...attrs] = value.split(";").map((s) => s.trim());
         const [name, v] = pair.split("=");
         if (attrs.some((a) => a.toLowerCase() === "max-age=0")) jar.delete(name);
@@ -100,12 +104,46 @@ describe("Server logout cookie", () => {
     const logout = await handleFetch(new Request(origin + "/api/auth/logout", { method: "POST" }), env, { repo });
     const attrs = (value: string | null) =>
       (value || "").split(";").slice(1).map((s) => s.trim().toLowerCase()).filter((s) => !s.startsWith("max-age")).sort();
-    const setCookie = login.headers.get("set-cookie");
-    const cleared = logout.headers.get("set-cookie");
+    const setCookie = login.headers.getSetCookie().at(-1) ?? null;
+    const cleared = logout.headers.getSetCookie().at(-1) ?? null;
+    if (secure) {
+      const legacy = "scopelock_session=; Path=/; HttpOnly; Max-Age=0; SameSite=None; Secure";
+      expect(login.headers.getSetCookie()).toEqual([legacy, setCookie]);
+      expect(logout.headers.getSetCookie()).toEqual([legacy, cleared]);
+      expect(attrs(setCookie)).toContain("partitioned");
+    } else {
+      expect(login.headers.getSetCookie()).toEqual([setCookie]);
+      expect(logout.headers.getSetCookie()).toEqual([cleared]);
+      expect(attrs(setCookie)).not.toContain("partitioned");
+    }
     expect(attrs(cleared)).toEqual(attrs(setCookie));
     expect((cleared || "").toLowerCase()).toContain(sameSite);
     if (secure) expect((cleared || "").toLowerCase()).toContain(secure);
     expect((cleared || "").toLowerCase()).toContain("max-age=0");
     expect((cleared || "").toLowerCase()).toContain("httponly");
+  });
+});
+
+describe("Signed-out marker cookie attributes", () => {
+  it.each([
+    ["https:", "https://scopelock.devwrightlabs.workers.dev", ["path=/", "samesite=none", "secure", "partitioned"]],
+    ["http:", "http://127.0.0.1:8788", ["path=/", "samesite=lax"]],
+  ])("sets and clears the marker on %s with the session cookie attributes", async (protocol, origin, expected) => {
+    vi.stubGlobal("location", { protocol });
+    const api = await import("../src/lib/api.ts");
+    await api.api.signInSandboxDemo();
+    api.clearLocalSession();
+    await api.api.signInSandboxDemo();
+
+    const parse = (value: string) =>
+      value.split(";").slice(1).map((part) => part.trim().toLowerCase()).filter((part) => !part.startsWith("max-age")).sort();
+    expect(cookies.writes.map((value) => value.split(";")[0])).toEqual([
+      "scopelock_signed_out=",
+      "scopelock_signed_out=1",
+      "scopelock_signed_out=",
+    ]);
+    const session = parse(buildSessionCookie("token", origin)).filter((attr) => attr !== "httponly");
+    expect(session).toEqual([...expected].sort());
+    for (const value of cookies.writes) expect(parse(value)).toEqual(session);
   });
 });

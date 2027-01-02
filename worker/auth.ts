@@ -90,13 +90,20 @@ export function extractTokenFromRequest(request: Request): string | null {
 export function buildSessionCookie(token: string, requestUrl: string): string {
   const isHttps = requestUrl.startsWith("https://");
   const base = "scopelock_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Max-Age=604800";
-  return isHttps ? base + "; SameSite=None; Secure" : base + "; SameSite=Lax";
+  return isHttps ? base + "; SameSite=None; Secure; Partitioned" : base + "; SameSite=Lax";
 }
 
 export function clearSessionCookie(requestUrl: string): string {
   const isHttps = requestUrl.startsWith("https://");
   const base = "scopelock_session=; Path=/; HttpOnly; Max-Age=0";
-  return isHttps ? base + "; SameSite=None; Secure" : base + "; SameSite=Lax";
+  return isHttps ? base + "; SameSite=None; Secure; Partitioned" : base + "; SameSite=Lax";
+}
+
+// Sessions issued before the cookie became Partitioned are stored unpartitioned.
+// Sign-in and sign-out expire that legacy cookie so it cannot coexist or survive logout.
+export function clearLegacySessionCookie(requestUrl: string): string | null {
+  if (!requestUrl.startsWith("https://")) return null;
+  return "scopelock_session=; Path=/; HttpOnly; Max-Age=0; SameSite=None; Secure";
 }
 
 export async function verifyPiAccessToken(

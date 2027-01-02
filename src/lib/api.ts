@@ -33,7 +33,7 @@ function writeSignedOutCookie(signedOut: boolean): void {
   if (typeof document === "undefined") return;
   try {
     const secure = typeof location !== "undefined" && location.protocol === "https:";
-    const attributes = "; Path=/; SameSite=" + (secure ? "None; Secure" : "Lax");
+    const attributes = "; Path=/; SameSite=" + (secure ? "None; Secure; Partitioned" : "Lax");
     document.cookie = signedOut
       ? SIGNED_OUT_KEY + "=1; Max-Age=" + SIGNED_OUT_MAX_AGE_SECONDS + attributes
       : SIGNED_OUT_KEY + "=; Max-Age=0" + attributes;
