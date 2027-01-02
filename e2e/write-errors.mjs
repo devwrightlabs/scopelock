@@ -170,9 +170,53 @@ export async function verifyWriteErrors(browser, baseUrl, screenshotPath) {
     await page.unroute("**/*", sampleRoute);
     console.log("  [OK] sample quotes: retry resumes without duplicating saved quotes");
 
-    await check("sign-out", /^\/api\/auth\/logout$/, () => page.getByRole("button", { name: "Sign Out", exact: true }).click(), {
-      beforeRetry: async () => assert.equal(await page.getByRole("button", { name: "Sign Out", exact: true }).count(), 1),
+    const token = await page.evaluate(() => window.localStorage.getItem("scopelock_token"));
+    assert(token, "Signed-in session should have a stored token");
+    const logoutAuthorization = [];
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === "/api/auth/logout") {
+        logoutAuthorization.push(req.headers().authorization ?? null);
+      }
     });
+    const assertSignedOut = async () => {
+      await page.getByTestId("sign-in-pi-btn").waitFor({ state: "visible" });
+      assert.equal(await page.getByRole("button", { name: "Sign Out", exact: true }).count(), 0);
+      const remaining = await page.evaluate((oldToken) => ({
+        token: window.localStorage.getItem("scopelock_token"),
+        copies: [...Object.values(window.localStorage), ...Object.values(window.sessionStorage)].filter((v) => v === oldToken).length,
+      }), token);
+      assert.deepEqual(remaining, { token: null, copies: 0 });
+    };
+
+    failure = /^\/api\/auth\/logout$/;
+    failureMode = "network";
+    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
+    const notice = page.getByTestId("logout-notice");
+    await notice.waitFor({ state: "visible" });
+    await assertSignedOut();
+    assert((await notice.innerText()).includes("You're signed out on this device. We couldn't reach the server to end the session everywhere. Retry."));
+
+    failure = null;
+    const [retried] = await Promise.all([
+      page.waitForResponse((res) => new URL(res.url()).pathname === "/api/auth/logout"),
+      notice.getByRole("button", { name: "Retry", exact: true }).click(),
+    ]);
+    assert.equal(retried.status(), 200);
+    await notice.waitFor({ state: "hidden" });
+    assert.deepEqual(logoutAuthorization, ["Bearer " + token, "Bearer " + token]);
+    await assertSignedOut();
+
+    // A reload must not restore the session from a remaining cookie after a failed logout.
+    await page.getByTestId("sign-in-pi-btn").click();
+    await page.getByRole("button", { name: "Sign Out", exact: true }).waitFor({ state: "visible" });
+    failure = /^\/api\/auth\/logout$/;
+    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
+    await notice.waitFor({ state: "visible" });
+    await page.reload({ waitUntil: "networkidle" });
+    await assertSignedOut();
+    failure = null;
+    console.log("  [OK] sign-out: blocked server logout still signs out locally and clears storage; Retry succeeds after unblocking");
+
     await page.getByTestId("sign-in-pi-btn").waitFor({ state: "visible" });
     assert.deepEqual(errors, [], "Failed writes must not cause uncaught errors or unhandled rejections");
   } finally {

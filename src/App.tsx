@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Job, JobBundle, JobCategory, JobDomain, User } from "../shared/types.ts";
 import { detectScopeDrift } from "../shared/driftDetector.ts";
-import { api } from "./lib/api.ts";
+import { api, clearLocalSession } from "./lib/api.ts";
 import { authenticateWithPiSdk, initPiSdk, isPiBrowserEnvironment } from "./lib/pi.ts";
 import { ScopeLockLogo } from "./components/Logo.tsx";
 import { Homepage } from "./components/Homepage.tsx";
@@ -33,6 +33,7 @@ export function App() {
   const [localSandboxAuth, setLocalSandboxAuth] = useState(false);
   const [piUsdRate, setPiUsdRate] = useState<number>(0);
   const [signingIn, setSigningIn] = useState(false);
+  const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying" | "failed">("none");
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
@@ -123,28 +124,47 @@ export function App() {
   const handleSignInWithPi = async () => {
     setSigningIn(true);
     try {
+      let signedInUser: User;
       if (isPiBrowserEnvironment()) {
         const accessToken = await authenticateWithPiSdk();
-        const u = await api.signInWithPi(accessToken);
-        setUser(u);
+        signedInUser = await api.signInWithPi(accessToken);
       } else if (localSandboxAuth) {
-        const u = await api.signInSandboxDemo("pioneer_homeowner");
-        setUser(u);
+        signedInUser = await api.signInSandboxDemo("pioneer_homeowner");
       } else {
         throw new UserActionError("Open ScopeLock inside Pi Browser to sign in with Pi.");
       }
+      setLogoutNotice("none");
+      setUser(signedInUser);
     } finally {
       setSigningIn(false);
     }
   };
 
   const handleLogout = async () => {
-    await api.logout();
+    clearLocalSession();
     resetActions();
     setUser(null);
     setActiveJobId(null);
     setBundle(null);
     setJobs([]);
+    setLatestShareUrl(null);
+    setToast(null);
+    setLogoutNotice("none");
+    try {
+      await api.logout();
+    } catch {
+      setLogoutNotice("retry");
+    }
+  };
+
+  const handleRetryLogout = async () => {
+    setLogoutNotice("retrying");
+    try {
+      await api.retryLogout();
+      setLogoutNotice("none");
+    } catch {
+      setLogoutNotice("failed");
+    }
   };
 
   const openSharePath = (sharePath: string) => {
@@ -193,7 +213,7 @@ export function App() {
                 All Jobs
               </button>
             )}
-            <button type="button" className="btn btn-ghost" onClick={actions.bind("sign-out", "Could not sign out.", handleLogout)}>
+            <button type="button" className="btn btn-ghost" onClick={handleLogout}>
               Sign Out
             </button>
           </div>
@@ -206,11 +226,36 @@ export function App() {
           <LoadingSkeleton lines={4} />
         </div>
       ) : !user ? (
+        <>
+        {logoutNotice !== "none" && (
+          <div style={{ margin: "16px 16px 0" }}>
+            <div className="alert alert-medium" role="alert" data-testid="logout-notice">
+              <span style={{ fontSize: 13 }}>
+                {logoutNotice === "failed"
+                  ? "You're signed out on this device. We couldn't reach the server to end the session everywhere."
+                  : "You're signed out on this device. We couldn't reach the server to end the session everywhere. Retry."}
+              </span>
+              {logoutNotice !== "failed" && (
+                <div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={handleRetryLogout}
+                    disabled={logoutNotice === "retrying" || signingIn}
+                  >
+                    {logoutNotice === "retrying" ? "Retrying..." : "Retry"}
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
         <Homepage
           signingIn={signingIn}
           localSandboxAuth={localSandboxAuth}
           onSignInWithPi={actions.bind("sign-in", "Could not sign in.", handleSignInWithPi)}
         />
+        </>
       ) : !activeJobId ? (
         <JobList
           jobs={jobs}

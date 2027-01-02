@@ -252,3 +252,69 @@ describe.each(["localStorage", "sessionStorage"] as const)("%s helper", (area) =
     expect(store.getItem("unknown")).toBeNull();
   });
 });
+
+
+describe.each(["available", "blocked"] as const)("Local sign-out with storage %s", (mode) => {
+  it.each(["success", "failure"] as const)("clears the local session before logout and drops the retry token after retry %s", async (retryResult) => {
+    if (mode === "available") local.data.set("scopelock_token", "original-session");
+    else blocked.add("localStorage");
+    const { api, clearLocalSession, setSessionToken } = await import("../src/lib/api.ts");
+    if (mode === "blocked") setSessionToken("original-session");
+    const { localStore } = await import("../src/lib/storage.ts");
+    const originalFetch = globalThis.fetch;
+    const sent: { path: string; authorization: string | null; credentials: RequestCredentials | undefined }[] = [];
+    let logoutCalls = 0;
+
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      sent.push({
+        path,
+        authorization: new Headers(init?.headers).get("Authorization"),
+        credentials: init?.credentials,
+      });
+      if (path === "/api/auth/logout") {
+        logoutCalls++;
+        expect(localStore.getItem("scopelock_token")).toBeNull();
+        if (mode === "available") expect(local.data.has("scopelock_token")).toBe(false);
+        if (logoutCalls === 1 || retryResult === "failure") throw new TypeError("Failed to fetch");
+        return Response.json({ ok: true });
+      }
+      return originalFetch(path, init);
+    });
+
+    clearLocalSession();
+    expect(localStore.getItem("scopelock_token")).toBeNull();
+    await expect(api.logout()).rejects.toThrow("Failed to fetch");
+    await api.me();
+    expect(sent.at(-1)).toEqual({ path: "/api/auth/me", authorization: null, credentials: "omit" });
+
+    const retry = api.retryLogout();
+    if (retryResult === "success") await expect(retry).resolves.toBeUndefined();
+    else await expect(retry).rejects.toThrow("Failed to fetch");
+
+    expect(sent.filter((r) => r.path === "/api/auth/logout").map((r) => r.authorization)).toEqual([
+      "Bearer original-session",
+      "Bearer original-session",
+    ]);
+    await api.retryLogout();
+    expect(logoutCalls).toBe(2);
+    expect(localStore.getItem("scopelock_token")).toBeNull();
+    expect([...local.data.values(), ...session.data.values()]).not.toContain("original-session");
+    await api.me();
+    expect(sent.at(-1)?.authorization).toBeNull();
+
+    if (mode === "available") {
+      vi.resetModules();
+      const reloaded = await import("../src/lib/api.ts");
+      await reloaded.api.me();
+      expect(sent.at(-1)).toEqual({ path: "/api/auth/me", authorization: null, credentials: "omit" });
+      await reloaded.api.signInSandboxDemo();
+      expect(local.data.get("scopelock_token")).toBe("new-session");
+      await reloaded.api.me();
+      expect(sent.at(-1)).toEqual({ path: "/api/auth/me", authorization: "Bearer new-session", credentials: "include" });
+    } else {
+      await api.signInSandboxDemo();
+      await api.me();
+      expect(sent.at(-1)?.authorization).toBe("Bearer new-session");
+    }
+  });
+});
