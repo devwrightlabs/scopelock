@@ -85,7 +85,7 @@ export function FinalPaymentRequest({ bundle }: { bundle: JobBundle }) {
                 {" "}{state.payment.card.custodyNotice}
               </p>
               <a
-                className="btn btn-primary btn-full"
+                className="btn btn-secondary btn-full"
                 style={{ minHeight: 44, display: "flex", alignItems: "center", justifyContent: "center" }}
                 href={state.payment.card.piPayUri}
               >
