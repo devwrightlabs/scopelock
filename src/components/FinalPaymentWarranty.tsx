@@ -1,3 +1,4 @@
+import { FinalPaymentRequest } from "./FinalPaymentRequest.tsx";
 import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
 import { localStore } from "../lib/storage.ts";
@@ -200,6 +201,8 @@ export function FinalPaymentWarranty({
           and does not change the job record. Pay the contractor directly, non-custodial.
         </p>
       </section>
+
+      {check.isLocked && winning && <FinalPaymentRequest bundle={bundle} />}
 
       <section className="card stack">
         <p className="tiny">After the crew leaves</p>

@@ -67,3 +67,55 @@ export function decodeQuoteLines(raw: unknown): { lineItems: QuoteLineItem[]; pi
   }
   return { lineItems: [] };
 }
+
+// PegPay's maximum amount for a single Pi payment.
+export const MAX_EXACT_PI = 1_000_000;
+
+export function validateExactPi(value: unknown, usdRef: number, piUsdRate: number): string | null {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return "Pi amount must be a finite number greater than 0.";
+  }
+  if (value > MAX_EXACT_PI) {
+    return "Pi amount cannot exceed 1,000,000 Pi.";
+  }
+  if (Number(value.toFixed(2)) !== value) {
+    return "Pi amount can have at most 2 decimal places.";
+  }
+  if (!Number.isFinite(usdRef) || usdRef <= 0 || !Number.isFinite(piUsdRate) || piUsdRate <= 0) {
+    return "Pi amount requires a positive reference amount and a valid rate.";
+  }
+  const difference = Math.abs(value * piUsdRate - usdRef) / usdRef;
+  if (!Number.isFinite(difference) || difference > 0.01) {
+    return "Pi amount must be within 1% of the reference amount at the current rate.";
+  }
+  return null;
+}
+
+/** Returns the first invalid Pi amount written directly in quote text. */
+export function validateEnteredPiText(rawText: string): string | null {
+  for (const line of rawText.split(/\r?\n/)) {
+    // The quote parser gives an explicit dollar amount precedence on the same line.
+    if (/\$\s*(?:[0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/.test(line)) continue;
+    const matches = line.matchAll(/(?:^|[^\w.,])([+\-−]?\s*(?:(?:[0-9][0-9,]*\.?[0-9]*)|(?:\.[0-9]+))(?:e[+\-]?[0-9]+)?)\s*(?:pi\b|π)/gi);
+    for (const match of matches) {
+      let token = match[1].trim();
+      // "Labor - 20 Pi" uses a dash as a separator; "Labor: -20 Pi" is negative.
+      if (/^[+\-−]\s+/.test(token)) token = token.replace(/^[+\-−]\s+/, "");
+      token = token.replace("−", "-");
+      if (!/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(token) && !/^\.\d+$/.test(token) && !/e/i.test(token)) {
+        return "Pi amount is not a valid number.";
+      }
+      const value = Number(token.replace(/,/g, ""));
+      if (!Number.isFinite(value) || value <= 0) return "Pi amount must be a finite number greater than 0.";
+      if (value > MAX_EXACT_PI) return "Pi amount cannot exceed 1,000,000 Pi.";
+      const fraction = token.split(".")[1] || "";
+      if (/[1-9]/.test(fraction.slice(2)) || Number(value.toFixed(2)) !== value) {
+        return "Pi amount can have at most 2 decimal places.";
+      }
+    }
+    if (/(?:^|[^\w])[+\-−]?(?:infinity|nan)\s*(?:pi\b|π)/i.test(line)) {
+      return "Pi amount must be a finite number greater than 0.";
+    }
+  }
+  return null;
+}

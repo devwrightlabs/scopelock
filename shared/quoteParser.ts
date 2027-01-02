@@ -599,15 +599,17 @@ export function parseQuoteText(rawText: string, category: JobCategory, piUsdRate
   );
 
   const hasEnteredPi = explicitTotalPi !== null || enteredLines.some((value) => value !== null);
+  const reference = (amount: number) => hasEnteredPi ? amount : Math.round(amount * 100) / 100;
+  const preciseTotal = explicitTotal && explicitTotal > 0 ? explicitTotal : partsTotal + laborTotal + otherTotal;
   return {
     ...(hasEnteredPi
       ? { enteredPi: { lines: enteredLines, explicitTotal: explicitTotalPi, hasExplicitTotal: explicitTotal !== null && explicitTotal > 0 } }
       : {}),
     lineItems,
-    partsTotal: Math.round(partsTotal * 100) / 100,
-    laborTotal: Math.round(laborTotal * 100) / 100,
-    otherTotal: Math.round(otherTotal * 100) / 100,
-    totalAmount: Math.round(totalAmount * 100) / 100,
+    partsTotal: reference(partsTotal),
+    laborTotal: reference(laborTotal),
+    otherTotal: reference(otherTotal),
+    totalAmount: hasEnteredPi ? preciseTotal : Math.round(totalAmount * 100) / 100,
     warrantyText: warrantyText || "Not specified",
     timelineText: timelineText || "Not specified",
     flags,

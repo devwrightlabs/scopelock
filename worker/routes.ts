@@ -18,6 +18,7 @@ import {
   createDefaultScope,
   parseQuoteText,
 } from "../shared/quoteParser.ts";
+import { calculateFinalPayment } from "../shared/finalPayment.ts";
 import { DEFAULT_PI_USD_RATE, PEGPAY_OFFERS, usdToPi } from "../shared/pegpay.ts";
 import {
   buildSessionCookie,
@@ -32,7 +33,7 @@ import {
 import type { ScopeLockRepo } from "./db.ts";
 import { checkRateLimit, generateId, generateSecureToken, sha256Hex } from "./shield.ts";
 import { resolveLivePiUsdRate, type PegPayRateEnv } from "./pegpayRate.ts";
-import { recordPi, roundPi, type QuotePiAmounts, type StoredPi } from "../shared/piStorage.ts";
+import { recordPi, roundPi, validateEnteredPiText, validateExactPi, type QuotePiAmounts, type StoredPi } from "../shared/piStorage.ts";
 import {
   CREDIT_EXCEEDS_TOTAL_MESSAGE,
   creditExceedsProjectTotal,
@@ -626,11 +627,19 @@ export async function handleApiRequest(
       laborTotal?: number;
       otherTotal?: number;
       totalAmount?: number;
+      exactPi?: unknown;
       warrantyText?: string;
       timelineText?: string;
       verifiedPro?: boolean;
     }>(request);
     if (!body?.contractorName?.trim()) return json({ error: "Contractor name is required." }, 400);
+
+    const invalidPi = (error: string) => json({ error, code: "invalid_exact_pi" }, 422);
+    if (body.rawText !== undefined && typeof body.rawText !== "string") {
+      return json({ error: "Quote text must be a string." }, 400);
+    }
+    const textError = validateEnteredPiText(body.rawText || "");
+    if (textError) return invalidPi(textError);
 
     const { piUsdRate: quoteRate } = await resolveLivePiUsdRate(env, fetcher);
     const parsed = parseQuoteText(body.rawText || "", job.category, quoteRate);
@@ -641,6 +650,18 @@ export async function handleApiRequest(
       typeof body.totalAmount === "number" && body.totalAmount > 0
         ? body.totalAmount
         : parsed.totalAmount || Math.round((partsTotal + laborTotal + otherTotal) * 100) / 100;
+    if (body.exactPi !== undefined) {
+      const error = validateExactPi(body.exactPi, totalAmount, quoteRate);
+      if (error) return invalidPi(error);
+    }
+    for (const [index, item] of parsed.lineItems.entries()) {
+      const entered = parsed.enteredPi?.lines[index];
+      if (typeof entered === "number") {
+        const error = validateExactPi(entered, item.amount, quoteRate);
+        if (error) return invalidPi(error);
+      }
+    }
+
     const warrantyText = (body.warrantyText || parsed.warrantyText || "Not specified").trim();
     const timelineText = (body.timelineText || parsed.timelineText || "Not specified").trim();
 
@@ -672,7 +693,9 @@ export async function handleApiRequest(
       return { pi: roundPi(sum), rateAt, piUsdRate: quoteRate };
     };
     let totalPi: StoredPi;
-    if (typeof body.totalAmount === "number" && body.totalAmount > 0) {
+    if (typeof body.exactPi === "number") {
+      totalPi = recordPi(totalAmount, quoteRate, rateAt, body.exactPi);
+    } else if (typeof body.totalAmount === "number" && body.totalAmount > 0) {
       totalPi = recordPi(totalAmount, quoteRate, rateAt);
     } else if (parsed.enteredPi?.hasExplicitTotal && parsed.enteredPi.explicitTotal !== null) {
       totalPi = recordPi(totalAmount, quoteRate, rateAt, parsed.enteredPi.explicitTotal);
@@ -689,6 +712,12 @@ export async function handleApiRequest(
     };
     if (storedLines.length === 0 && parsed.enteredPi?.explicitTotal != null && !(typeof body.otherTotal === "number" && body.otherTotal >= 0)) {
       piAmounts.other = recordPi(otherTotal, quoteRate, rateAt, parsed.enteredPi.explicitTotal);
+    }
+
+    const hasDirectPi = body.exactPi !== undefined || Boolean(parsed.enteredPi);
+    if (hasDirectPi) {
+      const error = validateExactPi(piAmounts.total.pi, totalAmount, quoteRate);
+      if (error) return invalidPi(error);
     }
 
     const quote: Quote = {
@@ -1034,6 +1063,28 @@ export async function handleApiRequest(
     item.signedOffAt = new Date().toISOString();
     await repo.updatePunchItem(item);
     return json({ item });
+  }
+
+  // Final contractor payment: a non-custodial request derived from saved job data.
+  if (subPath === "/final-payment" && method === "GET") {
+    const quote = job.winningQuoteId ? await repo.getQuote(job.winningQuoteId) : null;
+    if (!quote || quote.jobId !== jobId) {
+      return json({ error: "Choose a winning quote before preparing the final payment." }, 409);
+    }
+    const [changeOrders, milestones] = await Promise.all([
+      repo.listChangeOrders(jobId),
+      repo.listMilestones(jobId),
+    ]);
+    if (changeOrders.some((co) => co.status === "pending")) {
+      return json({ error: "Decide all pending change orders before preparing the final payment." }, 409);
+    }
+    let payment = calculateFinalPayment(job, quote, changeOrders, milestones, null);
+    if (!payment) {
+      const live = await resolveLivePiUsdRate(env, fetcher);
+      payment = calculateFinalPayment(job, quote, changeOrders, milestones, live.piUsdRate);
+    }
+    if (!payment) return json({ error: "The current Pi rate is unavailable." }, 503);
+    return json({ payment });
   }
 
   // Milestones (Zero-Custody Direct Payment-Request Cards & Receipt Log)
