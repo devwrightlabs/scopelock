@@ -50,7 +50,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
       setWinningQuote(res.winningQuote);
       setChangeOrders(res.changeOrders);
     } catch (e) {
-      setError((e instanceof Error ? e.message : "Could not load the contractor portal.") + " Your previously saved data is safe.");
+      setError("Could not load the contractor portal. Your previously saved data is safe.");
     } finally {
       setLoading(false);
     }
@@ -76,7 +76,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
         const fresh = await api.getContractorPortal(token);
         setJob(fresh.job);
       } catch (refreshError) {
-        setError((refreshError instanceof Error ? refreshError.message : "Could not reload the scope.") + " Your previously saved data is safe.");
+        setError("Could not reload the scope. Your previously saved data is safe.");
       }
       throw e;
     } finally {
@@ -128,10 +128,10 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
       <ActionErrors />
       <main className="main-pad">
         {loading && <LoadingSkeleton lines={4} />}
-        {error && <ErrorBanner message={error} onRetry={load} />}
-        {notice && <div className="alert alert-ok" data-testid="contractor-portal-notice">{notice}</div>}
+        {!loading && error && <ErrorBanner message={error} onRetry={load} />}
+        {!loading && !error && notice && <div className="alert alert-ok" data-testid="contractor-portal-notice">{notice}</div>}
 
-        {job && (
+        {!loading && !error && job && (
           <>
             <div className="card-dark stack" style={{ gap: 8 }}>
               <span className="badge badge-info" style={{ alignSelf: "flex-start" }}>Zero-Login Portal</span>

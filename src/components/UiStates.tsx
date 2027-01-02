@@ -27,7 +27,7 @@ export function ErrorBanner({
       {onRetry && (
         <div>
           <button type="button" className="btn btn-secondary" onClick={onRetry}>
-            Try Again
+            Retry
           </button>
         </div>
       )}

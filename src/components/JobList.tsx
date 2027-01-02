@@ -160,7 +160,7 @@ export function JobList({
 
       {loading ? (
         <LoadingSkeleton lines={3} />
-      ) : jobs.length === 0 ? (
+      ) : error ? null : jobs.length === 0 ? (
         <EmptyState
           title="No repair jobs yet"
           description="Create your first Home or Auto repair job to compare 2-5 quotes side by side and catch hidden add-ons before you sign."
