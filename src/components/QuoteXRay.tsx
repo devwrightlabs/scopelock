@@ -9,6 +9,7 @@ import {
 } from "../../shared/quoteParser.ts";
 import { readFileAsDataUrl } from "../lib/hash.ts";
 import { EmptyState } from "./UiStates.tsx";
+import { StickyCta } from "./StickyCta.tsx";
 
 interface QuoteXRayProps {
   job: Job;
@@ -47,7 +48,7 @@ export function QuoteXRay({
   const [err, setErr] = useState<string | null>(null);
 
   const outliers = detectPartsMarkupOutliers(quotes);
-  const livePreview = rawText.trim() ? parseQuoteText(rawText, job.category) : null;
+  const livePreview = rawText.trim() ? parseQuoteText(rawText, job.category, piUsdRate) : null;
 
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -116,7 +117,7 @@ export function QuoteXRay({
           </div>
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn-quiet"
             onClick={() => setShowAdd((v) => !v)}
             data-testid="toggle-add-quote-btn"
           >
@@ -138,7 +139,7 @@ export function QuoteXRay({
       </div>
 
       {showAdd && (
-        <form className="card stack" onSubmit={actions.submit("save-quote", "Could not save the quote.", handleSave)} data-testid="add-quote-form">
+        <form id="add-quote-form" className="card stack" onSubmit={actions.submit("save-quote", "Could not save the quote.", handleSave)} data-testid="add-quote-form">
           <div className="h3">Paste, Type, or Snap a Quote</div>
           <div className="field">
             <label htmlFor="q-name">Contractor / Shop Name</label>
@@ -179,7 +180,7 @@ export function QuoteXRay({
             <textarea
               id="q-raw"
               className="textarea"
-              placeholder={"Water heater parts: $1,100\nInstallation labor: $650\nPermit: $140\nWarranty: 2-year labor\nTimeline: 1 day\nTotal: $1,890"}
+              placeholder={"Water heater parts: 19,260.02 Pi\nInstallation labor: 11,381.19 Pi\nPermit: 2,451.41 Pi\nWarranty: 2-year labor\nTimeline: 1 day\nTotal: 33,092.63 Pi"}
               value={rawText}
               onChange={(e) => setRawText(e.target.value)}
               data-testid="quote-raw-input"
@@ -202,9 +203,7 @@ export function QuoteXRay({
 
           {err && <div className="alert alert-high">{err}</div>}
 
-          <button type="submit" className="btn btn-primary btn-full" disabled={saving} data-testid="save-quote-btn">
-            {saving ? "Analyzing Quote..." : "Run X-Ray & Save Quote"}
-          </button>
+
         </form>
       )}
 
@@ -236,9 +235,10 @@ export function QuoteXRay({
                     <th>Metric</th>
                     {quotes.map((q) => (
                       <th key={q.id}>
+                        <div className="quote-card-price">{formatPiEstimate(q.totalAmount, piUsdRate)}</div>
                         {q.contractorName}
                         {q.id === job.winningQuoteId && (
-                          <div style={{ marginTop: 3 }}>
+                          <div style={{ marginTop: 8 }}>
                             <span className="badge badge-ok">Selected</span>
                           </div>
                         )}
@@ -248,12 +248,6 @@ export function QuoteXRay({
                 </thead>
                 <tbody>
                   <tr>
-                    <td><strong>Total</strong></td>
-                    {quotes.map((q) => (
-                      <td key={q.id}><strong>{formatPiEstimate(q.totalAmount, piUsdRate)}</strong></td>
-                    ))}
-                  </tr>
-                  <tr>
                     <td>Parts</td>
                     {quotes.map((q) => {
                       const out = outliers.find((o) => o.quoteId === q.id);
@@ -261,7 +255,7 @@ export function QuoteXRay({
                         <td key={q.id}>
                           {formatPiEstimate(q.partsTotal, piUsdRate)}
                           {out && (
-                            <div style={{ marginTop: 3 }}>
+                            <div style={{ marginTop: 8 }}>
                               <span className="badge badge-high">+{out.markupPercent}% markup</span>
                             </div>
                           )}
@@ -306,12 +300,15 @@ export function QuoteXRay({
             <div key={q.id} className="card stack">
               <div className="row-between">
                 <div>
+                  <div className="quote-card-price" data-testid={"quote-card-price-" + q.id}>
+                    {formatPiEstimate(q.totalAmount, piUsdRate, { withEstimateTag: true })}
+                  </div>
                   <div className="h3" style={{ margin: 0 }}>
                     {q.contractorName}{" "}
                     {q.verifiedPro && <span className="badge badge-ok">Verified Pro</span>}
                   </div>
                   <div className="tiny">
-                    Total {formatPiEstimate(q.totalAmount, piUsdRate, { withEstimateTag: true })} • Parts {formatPiEstimate(q.partsTotal, piUsdRate)} • Labor {formatPiEstimate(q.laborTotal, piUsdRate)}
+                    Parts {formatPiEstimate(q.partsTotal, piUsdRate)} • Labor {formatPiEstimate(q.laborTotal, piUsdRate)}
                   </div>
                 </div>
                 <div className="row">
@@ -326,12 +323,12 @@ export function QuoteXRay({
               </div>
 
               {q.flags.length > 0 ? (
-                <div className="stack" style={{ gap: 6 }}>
+                <div className="stack" style={{ gap: 8 }}>
                   {q.flags.map((f) => (
                     <div
                       key={f.code}
                       className={"alert " + (f.severity === "high" ? "alert-high" : "alert-medium")}
-                      style={{ padding: "8px 10px" }}
+                      style={{ padding: "8px 8px" }}
                     >
                       <strong style={{ fontSize: 12.5 }}>{f.title}</strong>
                       <span style={{ fontSize: 12 }}>{f.detail}</span>
@@ -339,13 +336,13 @@ export function QuoteXRay({
                   ))}
                 </div>
               ) : (
-                <div className="alert alert-ok" style={{ padding: "8px 10px" }}>
+                <div className="alert alert-ok" style={{ padding: "8px 8px" }}>
                   <strong>All category basics covered</strong>
                 </div>
               )}
 
               <div className="row-between">
-                <button type="button" className="btn btn-primary" onClick={onGoToScope}>
+                <button type="button" className="btn-quiet" onClick={onGoToScope}>
                   Negotiate &amp; Lock Scope →
                 </button>
                 <button
@@ -361,6 +358,21 @@ export function QuoteXRay({
           ))}
         </>
       )}
-    </div>
+    <StickyCta>
+        {showAdd ? (
+          <button type="submit" form="add-quote-form" className="btn btn-primary" disabled={saving} data-testid="save-quote-btn">
+            {saving ? "Analyzing Quote..." : "Run X-Ray & Save Quote"}
+          </button>
+        ) : quotes.length === 0 ? (
+          <button type="button" className="btn btn-primary" onClick={() => setShowAdd(true)} data-testid="sticky-add-quote-btn">
+            + Add Quote
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={onGoToScope} data-testid="sticky-go-scope-btn">
+            Negotiate &amp; Lock Scope →
+          </button>
+        )}
+      </StickyCta>
+      </div>
   );
 }

@@ -1,4 +1,4 @@
-import { formatPiEstimate } from "./currencyDisplay.ts";
+import { formatPiEstimate, isValidPiUsdRate } from "./currencyDisplay.ts";
 import type {
   JobCategory,
   JobDomain,
@@ -505,7 +505,25 @@ function classifyLineItem(desc: string): QuoteLineItem["category"] {
   return "other";
 }
 
-export function parseQuoteText(rawText: string, category: JobCategory): ParsedQuoteResult {
+const PI_AMOUNT = /(?:^|[^a-z0-9.])([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(?:pi\b|π)/i;
+
+/**
+ * Reads a line amount. Dollar amounts are USD-reference values. Amounts written in
+ * Pi are converted to the stored USD-reference value with the current rate.
+ */
+function readLineAmount(line: string, piUsdRate: number | null | undefined): { amount: number; matched: string } | null {
+  const moneyMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
+  if (moneyMatch) {
+    return { amount: Number(moneyMatch[1].replace(/,/g, "")), matched: moneyMatch[0] };
+  }
+  const piMatch = line.match(PI_AMOUNT);
+  if (!piMatch || !isValidPiUsdRate(piUsdRate)) return null;
+  const pi = Number(piMatch[1].replace(/,/g, ""));
+  if (!isValidPiUsdRate(piUsdRate)) return null;
+  return { amount: Math.round(pi * piUsdRate * 100) / 100, matched: piMatch[0].slice(piMatch[0].indexOf(piMatch[1])) };
+}
+
+export function parseQuoteText(rawText: string, category: JobCategory, piUsdRate?: number | null): ParsedQuoteResult {
   const text = (rawText || "").trim();
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lineItems: QuoteLineItem[] = [];
@@ -520,13 +538,13 @@ export function parseQuoteText(rawText: string, category: JobCategory): ParsedQu
     if (!warrantyText && /warranty|guarantee/.test(lower)) {
       warrantyText = line.replace(/^warranty\s*[:\-]\s*/i, "").trim();
     }
-    if (!timelineText && /timeline|duration|days?|hours?|completion|turnaround|schedule/.test(lower) && !/\$/.test(line)) {
+    if (!timelineText && /timeline|duration|days?|hours?|completion|turnaround|schedule/.test(lower) && !/\$/.test(line) && !PI_AMOUNT.test(line)) {
       timelineText = line.replace(/^(timeline|duration|schedule)\s*[:\-]\s*/i, "").trim();
     }
 
-    const moneyMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
+    const moneyMatch = readLineAmount(line, piUsdRate);
     if (moneyMatch) {
-      const amount = Number(moneyMatch[1].replace(/,/g, ""));
+      const amount = moneyMatch.amount;
       if (!Number.isFinite(amount) || amount <= 0) continue;
 
       if (/^(grand\s+)?total\b|^estimate\s+total\b|^quote\s+total\b/i.test(lower)) {
@@ -536,7 +554,7 @@ export function parseQuoteText(rawText: string, category: JobCategory): ParsedQu
 
       const desc =
         line
-          .replace(moneyMatch[0], "")
+          .replace(moneyMatch.matched, "")
           .replace(/[:\-\u2013\u2014]+\s*$/, "")
           .replace(/^\s*[-*\u2022]\s*/, "")
           .trim() || "Line item";

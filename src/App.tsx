@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Job, JobBundle, JobCategory, JobDomain, User } from "../shared/types.ts";
+import type { Job, JobBundle, JobCategory, JobDomain, JobListItem, User } from "../shared/types.ts";
 import { detectScopeDrift } from "../shared/driftDetector.ts";
 import { api, clearLocalSession } from "./lib/api.ts";
 import { authenticateWithPiSdk, initPiSdk, isPiBrowserEnvironment } from "./lib/pi.ts";
@@ -35,7 +35,7 @@ export function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying" | "failed">("none");
 
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobs, setJobs] = useState<JobListItem[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsError, setJobsError] = useState<string | null>(null);
 
@@ -198,7 +198,7 @@ export function App() {
           </div>
         </div>
         {user && (
-          <div className="row" style={{ gap: 6 }}>
+          <div className="row" style={{ gap: 8 }}>
             {activeJobId && (
               <button
                 type="button"
@@ -208,6 +208,7 @@ export function App() {
                   setActiveJobId(null);
                   setBundle(null);
                   setLatestShareUrl(null);
+                  void refreshJobs();
                 }}
               >
                 All Jobs
@@ -259,6 +260,7 @@ export function App() {
       ) : !activeJobId ? (
         <JobList
           jobs={jobs}
+          piUsdRate={piUsdRate > 0 ? piUsdRate : null}
           loading={jobsLoading}
           error={jobsError}
           onRetry={refreshJobs}
@@ -275,7 +277,7 @@ export function App() {
             propertyOrVehicle: string;
           }) => {
             const res = await api.createJob(payload);
-            setJobs((prev) => [res.job, ...prev]);
+            setJobs((prev) => [{ ...res.job, priceUsd: null }, ...prev]);
             setActiveJobId(res.job.id);
             setBundle(res.bundle);
             setActiveTab("xray");
@@ -289,7 +291,7 @@ export function App() {
             <LoadingSkeleton lines={5} />
           ) : bundle ? (
             <>
-              <div className="card stack" style={{ gap: 6, padding: "12px 14px" }}>
+              <div className="card stack" style={{ gap: 8, padding: "16px 16px" }}>
                 <div className="row-between">
                   <h1 className="h2" style={{ margin: 0 }}>{bundle.job.title}</h1>
                   <span className="badge badge-info">{bundle.job.status.replace("_", " ")}</span>

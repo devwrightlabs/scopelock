@@ -44,6 +44,48 @@ export function piEstimateRateNotice(piUsdRate: number | null | undefined): stri
 }
 
 /**
+ * Pi value shown in an input for a stored USD-reference amount, at the current rate.
+ */
+export function usdRefToPiInput(usdRefAmount: number, piUsdRate: number | null | undefined): string {
+  const pi = usdRefToPiEstimate(usdRefAmount, piUsdRate);
+  return pi === null ? "" : String(pi);
+}
+
+/**
+ * Converts a Pi amount typed by the user back to the stored USD-reference value.
+ * Returns null when the input is not a finite number or the rate is unavailable.
+ */
+export function piInputToUsdRef(
+  piInput: string,
+  piUsdRate: number | null | undefined,
+  options?: { min?: number },
+): number | null {
+  if (!isValidPiUsdRate(piUsdRate)) return null;
+  const trimmed = piInput.trim();
+  if (!trimmed) return options?.min !== undefined ? options.min : 0;
+  const pi = Number(trimmed);
+  if (!Number.isFinite(pi)) return null;
+  const usd = Math.round(pi * piUsdRate * 100) / 100;
+  return options?.min !== undefined ? Math.max(options.min, usd) : usd;
+}
+
+/**
+ * Like preserveUnchangedAmount, but the input holds Pi: an unchanged Pi input keeps
+ * the exact stored USD-reference value, and a changed input is converted from Pi.
+ */
+export function preserveUnchangedPiInput(
+  currentInput: string,
+  initialInput: string,
+  originalValue: number,
+  piUsdRate: number | null | undefined,
+  options?: { min?: number },
+): number {
+  if (currentInput.trim() === initialInput.trim()) return originalValue;
+  const converted = piInputToUsdRef(currentInput, piUsdRate, options);
+  return converted === null ? originalValue : converted;
+}
+
+/**
  * When editing a record that contains an existing numeric USD-reference field,
  * preserve the exact original stored value if the user did not change that input,
  * preventing rounding drift.

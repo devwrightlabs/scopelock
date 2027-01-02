@@ -2,6 +2,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import type {
   ChangeOrder,
   Job,
+  JobListItem,
   JobCategory,
   JobDomain,
   Milestone,
@@ -478,7 +479,14 @@ export async function handleApiRequest(
   // Jobs list & create
   if (path === "/api/jobs" && method === "GET") {
     const jobs = await repo.listJobs(user.id);
-    return json({ jobs });
+    const items: JobListItem[] = await Promise.all(
+      jobs.map(async (job) => {
+        const quotes = await repo.listQuotes(job.id);
+        const priced = quotes.find((q) => q.id === job.winningQuoteId) ?? quotes[0];
+        return { ...job, priceUsd: priced ? priced.totalAmount : null };
+      })
+    );
+    return json({ jobs: items });
   }
 
   if (path === "/api/jobs" && method === "POST") {
@@ -623,7 +631,7 @@ export async function handleApiRequest(
     }>(request);
     if (!body?.contractorName?.trim()) return json({ error: "Contractor name is required." }, 400);
 
-    const parsed = parseQuoteText(body.rawText || "", job.category);
+    const parsed = parseQuoteText(body.rawText || "", job.category, (await resolveLivePiUsdRate(env, fetcher)).piUsdRate);
     const partsTotal = typeof body.partsTotal === "number" && body.partsTotal >= 0 ? body.partsTotal : parsed.partsTotal;
     const laborTotal = typeof body.laborTotal === "number" && body.laborTotal >= 0 ? body.laborTotal : parsed.laborTotal;
     const otherTotal = typeof body.otherTotal === "number" && body.otherTotal >= 0 ? body.otherTotal : parsed.otherTotal;

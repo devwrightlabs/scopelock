@@ -1,9 +1,10 @@
+import { StickyCta } from "./StickyCta.tsx";
 import { useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { Job, Quote, ScopeDefinition, ScopeVersionRecord } from "../../shared/types.ts";
 import { buildNegotiationScript, detectPartsMarkupOutliers } from "../../shared/quoteParser.ts";
 import { generateScopeOfWorkPdf } from "../../shared/pdfGenerator.ts";
-import { formatPiEstimate, piEstimateRateNotice, preserveUnchangedAmount } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, piEstimateRateNotice, preserveUnchangedPiInput, usdRefToPiInput } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl, triggerPdfDownload } from "../lib/hash.ts";
 
 interface ScopeKitProps {
@@ -37,15 +38,15 @@ export function ScopeKit({
   const [excludedText, setExcludedText] = useState(job.scope.excluded.join("\n"));
   const [maxRevisions, setMaxRevisions] = useState(String(job.scope.maxRevisions));
   const [revisionsUsed, setRevisionsUsed] = useState(String(job.scope.revisionsUsed));
-  const initialAllowanceCap = String(job.scope.allowanceCapUsd);
-  const initialAllowanceUsed = String(job.scope.allowanceUsedUsd);
+  const initialAllowanceCap = usdRefToPiInput(job.scope.allowanceCapUsd, piUsdRate);
+  const initialAllowanceUsed = usdRefToPiInput(job.scope.allowanceUsedUsd, piUsdRate);
   const [allowanceCap, setAllowanceCap] = useState(initialAllowanceCap);
   const [allowanceUsed, setAllowanceUsed] = useState(initialAllowanceUsed);
 
   useEffect(() => {
-    setAllowanceCap(String(job.scope.allowanceCapUsd));
-    setAllowanceUsed(String(job.scope.allowanceUsedUsd));
-  }, [job.id, job.scopeVersion, job.scope.allowanceCapUsd, job.scope.allowanceUsedUsd]);
+    setAllowanceCap(usdRefToPiInput(job.scope.allowanceCapUsd, piUsdRate));
+    setAllowanceUsed(usdRefToPiInput(job.scope.allowanceUsedUsd, piUsdRate));
+  }, [job.id, job.scopeVersion, job.scope.allowanceCapUsd, job.scope.allowanceUsedUsd, piUsdRate]);
   const [warrantyTerms, setWarrantyTerms] = useState(job.scope.warrantyTerms);
   const [timelineTerms, setTimelineTerms] = useState(job.scope.timelineTerms);
 
@@ -99,8 +100,8 @@ export function ScopeKit({
         excluded: excludedText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
         maxRevisions: Math.max(0, Number(maxRevisions) || 0),
         revisionsUsed: Math.max(0, Number(revisionsUsed) || 0),
-        allowanceCapUsd: preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }),
-        allowanceUsedUsd: preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }),
+        allowanceCapUsd: preserveUnchangedPiInput(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, piUsdRate, { min: 0 }),
+        allowanceUsedUsd: preserveUnchangedPiInput(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, piUsdRate, { min: 0 }),
         warrantyTerms: warrantyTerms.trim(),
         timelineTerms: timelineTerms.trim(),
       };
@@ -136,7 +137,7 @@ export function ScopeKit({
             const outlier = outliers.find((o) => o.quoteId === q.id);
             const script = buildNegotiationScript(q.contractorName, job.title, q.flags, outlier, piUsdRate);
             return (
-              <div key={q.id} className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+              <div key={q.id} className="stack" style={{ background: "#f8fafc", padding: 16, borderRadius: 10, border: "1px solid #e2e8f0" }}>
                 <div className="row-between">
                   <strong style={{ fontSize: 13.5 }}>{q.contractorName}</strong>
                   <button
@@ -216,7 +217,7 @@ export function ScopeKit({
           <span className="badge badge-info">v{job.scopeVersion}</span>
         </div>
 
-        <div className="alert alert-info" style={{ padding: "8px 10px" }}>
+        <div className="alert alert-info" style={{ padding: "8px 8px" }}>
           <strong style={{ fontSize: 12 }}>Active SHA-256 Scope Fingerprint:</strong>
           <span className="mono" data-testid="scope-hash-display">{job.scopeHash}</span>
         </div>
@@ -254,14 +255,14 @@ export function ScopeKit({
 
         <div className="grid-2">
           <div className="field">
-            <label htmlFor="all-cap">Allowance Cap (USD reference)</label>
-            <input id="all-cap" className="input" type="number" min="0" value={allowanceCap} onChange={(e) => setAllowanceCap(e.target.value)} />
-            <div className="tiny">Est.: {formatPiEstimate(preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })}</div>
+            <label htmlFor="all-cap">Allowance Cap (Pi)</label>
+            <input id="all-cap" className="input" type="number" min="0" step="0.01" value={allowanceCap} onChange={(e) => setAllowanceCap(e.target.value)} />
+            <div className="tiny">{piEstimateRateNotice(piUsdRate)}</div>
           </div>
           <div className="field">
-            <label htmlFor="all-used">Allowance Used (USD reference)</label>
-            <input id="all-used" className="input" type="number" min="0" value={allowanceUsed} onChange={(e) => setAllowanceUsed(e.target.value)} />
-            <div className="tiny">Est.: {formatPiEstimate(preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })} • {piEstimateRateNotice(piUsdRate)}</div>
+            <label htmlFor="all-used">Allowance Used (Pi)</label>
+            <input id="all-used" className="input" type="number" min="0" step="0.01" value={allowanceUsed} onChange={(e) => setAllowanceUsed(e.target.value)} />
+            <div className="tiny">{piEstimateRateNotice(piUsdRate)}</div>
           </div>
         </div>
 
@@ -309,7 +310,7 @@ export function ScopeKit({
               />
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-secondary"
                 onClick={actions.bind("sign-owner", "Could not sign the scope.", () => onSignScope("owner", ownerSigner))}
                 disabled={!ownerSigner.trim()}
                 data-testid="owner-sign-scope-btn"
@@ -355,7 +356,7 @@ export function ScopeKit({
 
         <button
           type="button"
-          className="btn btn-primary btn-full"
+          className="btn btn-secondary btn-full"
           onClick={actions.bind("export-scope", "Could not export the scope PDF.", handleExportPdf)}
           disabled={busy}
           data-testid="export-scope-pdf-btn"
@@ -366,6 +367,29 @@ export function ScopeKit({
           ScopeLock records timestamped agreements. It is not a legal service and provides no legal advice.
         </div>
       </div>
+      <StickyCta>
+        {!job.ownerSignedName ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={actions.bind("sign-owner", "Could not sign the scope.", () => onSignScope("owner", ownerSigner))}
+            disabled={!ownerSigner.trim()}
+            data-testid="sticky-owner-sign-btn"
+          >
+            Sign Scope as Owner
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={actions.bind("export-scope", "Could not export the scope PDF.", handleExportPdf)}
+            disabled={busy}
+            data-testid="sticky-export-scope-btn"
+          >
+            Export Scope PDF
+          </button>
+        )}
+      </StickyCta>
     </div>
   );
 }

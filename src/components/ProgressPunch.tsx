@@ -1,3 +1,4 @@
+import { StickyCta } from "./StickyCta.tsx";
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { JobBundle, ProgressPhoto, PunchItem } from "../../shared/types.ts";
@@ -90,14 +91,14 @@ export function ProgressPunch({
   return (
     <div className="stack">
       {/* 1-Tap Dispute Evidence Pack */}
-      <div className="card-dark stack" style={{ gap: 10 }}>
+      <div className="card-dark stack" style={{ gap: 8 }}>
         <div className="h2" style={{ margin: 0, color: "#ffffff" }}>Dispute / Small-Claims Evidence Pack</div>
         <div style={{ fontSize: 13, color: "#cbd5e1" }}>
           Bundles original quote X-Ray, dual-signed Scope of Work (v{job.scopeVersion}), all {bundle.changeOrders.length} Change Orders, {photos.length} SHA-256 dated photos, and final Punch-List sign-offs into one PDF.
         </div>
         <button
           type="button"
-          className="btn btn-pi"
+          className="btn btn-secondary"
           onClick={actions.bind("export-evidence", "Could not export the evidence pack.", handleExportEvidencePack)}
           disabled={busy}
           data-testid="export-evidence-pdf-btn"
@@ -107,14 +108,14 @@ export function ProgressPunch({
       </div>
 
       {/* Before / During / After Photo Log */}
-      <form className="card stack" onSubmit={actions.submit("save-photo", "Could not save the progress photo.", handleAddPhoto)}>
+      <form id="progress-photo-form" className="card stack" onSubmit={actions.submit("save-photo", "Could not save the progress photo.", handleAddPhoto)}>
         <div className="h2" style={{ margin: 0 }}>Job Progress Timeline (SHA-256 Photo Log)</div>
         <div className="grid-2" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
           {(["before", "during", "after"] as const).map((st) => (
             <button
               key={st}
               type="button"
-              className={"btn " + (stage === st ? "btn-primary" : "btn-secondary")}
+              className={"btn " + (stage === st ? "btn-secondary is-selected" : "btn-secondary")}
               onClick={() => setStage(st)}
             >
               {st.charAt(0).toUpperCase() + st.slice(1)}
@@ -136,14 +137,27 @@ export function ProgressPunch({
           <label htmlFor="photo-file">Attach Photo (or tap Save for timestamped proof)</label>
           <input id="photo-file" type="file" accept="image/*" className="input" onChange={actions.bind("progress-photo", "Could not read the photo.", handleFile)} />
         </div>
-        <button type="submit" className="btn btn-primary btn-full" disabled={busy || !caption.trim()} data-testid="save-progress-photo-btn">
-          Log Dated {stage.toUpperCase()} Photo
-        </button>
+
+
+        {photos.length === 0 && (
+          <div className="empty-inline" data-testid="photos-empty-state">
+            <div className="h3" style={{ margin: 0 }}>No progress photos yet</div>
+            <p className="muted" style={{ margin: 0 }}>Add a before photo to start the timeline.</p>
+            <button
+              type="button"
+              className="btn-quiet"
+              onClick={() => document.getElementById("photo-cap")?.focus()}
+              data-testid="photos-empty-cta"
+            >
+              Add a Before Photo
+            </button>
+          </div>
+        )}
 
         {photos.length > 0 && (
-          <div className="stack" style={{ marginTop: 6 }}>
+          <div className="stack" style={{ marginTop: 8 }}>
             {photos.map((p: ProgressPhoto) => (
-              <div key={p.id} style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 10 }} className="stack">
+              <div key={p.id} style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 8 }} className="stack">
                 <div className="row-between">
                   <span className="badge badge-info">{p.stage.toUpperCase()}</span>
                   <span className="tiny">{new Date(p.takenAt).toLocaleString()}</span>
@@ -190,7 +204,7 @@ export function ProgressPunch({
           {punchItems.map((item, idx) => (
             <div
               key={item.id}
-              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 12 }}
+              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16 }}
               className="stack"
               data-testid={"punch-item-" + idx}
             >
@@ -219,6 +233,11 @@ export function ProgressPunch({
           ))}
         </div>
       </div>
+      <StickyCta>
+        <button type="submit" form="progress-photo-form" className="btn btn-primary" disabled={busy || !caption.trim()} data-testid="save-progress-photo-btn">
+          Log Dated {stage.toUpperCase()} Photo
+        </button>
+      </StickyCta>
     </div>
   );
 }
