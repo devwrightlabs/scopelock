@@ -23,3 +23,11 @@ ALLOW_LOCAL_SANDBOX_AUTH = "false"
 [[services]]
 binding = "PEGPAY"
 service = "pi-gateway"
+
+# The namespace has not been created yet. Before deploying, run:
+#   npx wrangler kv namespace create SESSION_DENYLIST
+# and replace the placeholder below with the returned namespace ID.
+# An explicit ID prevents Wrangler from automatically provisioning a namespace.
+[[kv_namespaces]]
+binding = "SESSION_DENYLIST"
+id = "REPLACE_WITH_SCOPELOCK_SESSION_DENYLIST_ID"

@@ -1,3 +1,4 @@
+import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleFetch, PINET_CSP } from "../worker/app.ts";
 import { MemoryScopeLockRepo } from "../worker/db.ts";
@@ -8,7 +9,7 @@ import type { WorkerEnv } from "../worker/routes.ts";
 describe("Worker CSP Security Headers & PiNet Framing", () => {
   it("sets strict PiNet frame-ancestors CSP, omits X-Frame-Options, and forbids unsafe-inline in script-src", async () => {
     const repo = new MemoryScopeLockRepo();
-    const env: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true" };
+    const env: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true" };
 
     const res = await handleFetch(new Request("https://scopelock.test/api/health"), env, { repo });
     expect(res.status).toBe(200);
@@ -29,7 +30,7 @@ describe("Pi Auth /v2/me Verification & Production Guardrails", () => {
 
   it("verifies Pi accessToken against /v2/me and blocks demo sign-in when disabled", async () => {
     const repo = new MemoryScopeLockRepo();
-    const prodEnv: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "false", SESSION_SECRET: "test-secret" };
+    const prodEnv: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "false", SESSION_SECRET: "test-secret" };
 
     // Demo login must be 403 in production
     const demoRes = await handleFetch(
@@ -82,7 +83,7 @@ describe("End-to-End Scope Versioning, Zero-Login Contractor Change Orders & Peg
 
   it("handles scope hash version bump, zero-login contractor CO submission, owner approve/decline, and link revocation", async () => {
     const repo = new MemoryScopeLockRepo();
-    const env: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
+    const env: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
 
     // 1. Sign in
     const loginRes = await handleFetch(
@@ -274,10 +275,10 @@ describe("PegPay unlock billing rail (Ship Gate)", () => {
 
   it("fails closed with 503 BILLING_RAIL_UNAVAILABLE when sandbox auth is off and PI_API_KEY is unset", async () => {
     const repo = new MemoryScopeLockRepo();
-    const sandboxEnv: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
+    const sandboxEnv: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
     const token = await loginDemo(repo, sandboxEnv, "billing_user");
 
-    const prodEnv: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "false", SESSION_SECRET: "test-secret" };
+    const prodEnv: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "false", SESSION_SECRET: "test-secret" };
     const res = await handleFetch(
       new Request("https://scopelock.test/api/pegpay/unlock", {
         method: "POST",
@@ -300,6 +301,7 @@ describe("PegPay unlock billing rail (Ship Gate)", () => {
     const prodEnv: WorkerEnv = {
       ALLOW_LOCAL_SANDBOX_AUTH: "false",
       SESSION_SECRET: "test-secret",
+      SESSION_DENYLIST: memoryDenylist(),
       PI_API_KEY: "test-pi-api-key",
       PEGPAY_PI_USD_RATE: "0.05",
     };
@@ -496,7 +498,7 @@ describe("Change-order credit larger than the project total", () => {
 
   it("refuses to approve a credit that would make the project total negative, but allows declining it", async () => {
     const repo = new MemoryScopeLockRepo();
-    const env: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true" };
+    const env: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true" };
     const call = (path: string, init: RequestInit = {}) =>
       handleFetch(new Request("https://scopelock.test" + path, init), env, { repo });
 
