@@ -3,6 +3,7 @@ import {
   isSessionRevoked,
   requireDenylist,
   revokeRequestSessions,
+  sessionRevocationMode,
   SessionRevocationUnavailable,
   type RevocationEnv,
 } from "./sessionRevocation.ts";
@@ -260,6 +261,7 @@ async function routeApiRequest(
       app: "ScopeLock",
       mode: env.PI_MODE || "sandbox",
       localSandboxAuth: env.ALLOW_LOCAL_SANDBOX_AUTH === "true",
+      revocation: sessionRevocationMode(env),
       timestamp: new Date().toISOString(),
     });
   }
