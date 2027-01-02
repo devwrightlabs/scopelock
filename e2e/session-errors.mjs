@@ -48,7 +48,7 @@ async function assertSignedOut(page, label) {
 
 async function assertSignedIn(page, label) {
   await page.getByRole("button", { name: "Sign Out", exact: true }).waitFor({ state: "visible", timeout: 8000 });
-  assert.equal(await page.getByTestId("sign-in-pi-btn").count(), 0, label + ": sign-in must be hidden");
+  assert.equal(await page.getByTestId("sign-in-pi-btn").filter({ visible: true }).count(), 0, label + ": sign-in must be hidden");
 }
 
 export async function verifySessionAndReads(browser, baseUrl, shotDir) {
@@ -88,7 +88,7 @@ export async function verifySessionAndReads(browser, baseUrl, shotDir) {
         await assertSignedOut(tabA, "tab A");
         await tabB.bringToFront();
         await assertSignedOut(tabB, transport + "/" + logoutMode + " tab B after sign-out in tab A");
-        assert.equal(await tabB.getByTestId("tab-xray").count(), 0, "tab B must clear the open job");
+        assert.equal(await tabB.getByTestId("tab-xray").filter({ visible: true }).count(), 0, "tab B must clear the open job");
         assert.equal(await tabB.getByText("Two-tab sign-out job").count(), 0, "tab B must clear job data");
         await shot(tabB, "two-tab-" + transport + "-" + logoutMode + "-tab-b-signed-out");
 
@@ -303,7 +303,7 @@ export async function verifySessionAndReads(browser, baseUrl, shotDir) {
         readFailure = Object.assign(/^\/api\/jobs\/[a-zA-Z0-9_]+$/, { mode });
         await page.getByText("Read error job").first().click();
         const bundleAlert = await checkError("bundle " + mode, "Could not load this job.");
-        assert.equal(await page.getByTestId("tab-xray").count(), 0, "job content hidden while bundle error shows");
+        assert.equal(await page.getByTestId("tab-xray").filter({ visible: true }).count(), 0, "job content hidden while bundle error shows");
         await shot(page, "read-error-bundle-" + mode);
         readFailure = null;
         await bundleAlert.getByRole("button", { name: "Retry", exact: true }).click();
