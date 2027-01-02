@@ -21,6 +21,8 @@ import {
 import { DEFAULT_PI_USD_RATE, PEGPAY_OFFERS, usdToPi } from "../shared/pegpay.ts";
 import {
   buildSessionCookie,
+  clearLegacySessionCookie,
+  clearSessionCookie,
   createSessionToken,
   extractTokenFromRequest,
   sanitizeUser,
@@ -114,6 +116,15 @@ function json(data: unknown, status = 200, extraHeaders?: Record<string, string>
       ...(extraHeaders || {}),
     },
   });
+}
+
+function sessionCookieResponse(data: unknown, requestUrl: string, cookie: string): Response {
+  const response = json(data, 200);
+  const legacy = clearLegacySessionCookie(requestUrl);
+  // Legacy first: a browser that ignores Partitioned must end with the current cookie.
+  if (legacy) response.headers.append("Set-Cookie", legacy);
+  response.headers.append("Set-Cookie", cookie);
+  return response;
 }
 
 async function readJson<T>(request: Request): Promise<T | null> {
@@ -252,11 +263,7 @@ export async function handleApiRequest(
       const identity = await verifyPiAccessToken(body.accessToken, env, fetcher);
       const user = await repo.upsertUser(identity.piUid, identity.username);
       const token = await createSessionToken(user, sessionSecret(env));
-      return json(
-        { user: sanitizeUser(user), sessionToken: token },
-        200,
-        { "Set-Cookie": buildSessionCookie(token, request.url) }
-      );
+      return sessionCookieResponse({ user: sanitizeUser(user), sessionToken: token }, request.url, buildSessionCookie(token, request.url));
     } catch (err) {
       return json({ error: (err as Error).message || "Pi authentication failed." }, 401);
     }
@@ -271,11 +278,7 @@ export async function handleApiRequest(
     const uname = (body?.username || "pioneer_homeowner").replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "pioneer_homeowner";
     const user = await repo.upsertUser("sandbox_uid_" + uname, uname);
     const token = await createSessionToken(user, sessionSecret(env));
-    return json(
-      { user: sanitizeUser(user), sessionToken: token },
-      200,
-      { "Set-Cookie": buildSessionCookie(token, request.url) }
-    );
+    return sessionCookieResponse({ user: sanitizeUser(user), sessionToken: token }, request.url, buildSessionCookie(token, request.url));
   }
 
   if (path === "/api/auth/me" && method === "GET") {
@@ -285,11 +288,7 @@ export async function handleApiRequest(
   }
 
   if (path === "/api/auth/logout" && method === "POST") {
-    return json(
-      { ok: true },
-      200,
-      { "Set-Cookie": "scopelock_session=; Path=/; HttpOnly; Max-Age=0" }
-    );
+    return sessionCookieResponse({ ok: true }, request.url, clearSessionCookie(request.url));
   }
 
   // ZERO-LOGIN CONTRACTOR PORTAL ROUTES (/api/contractor/:token...)
