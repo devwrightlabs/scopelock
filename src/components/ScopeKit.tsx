@@ -1,10 +1,11 @@
 import { useJobState } from "../lib/useJobState.ts";
+import { StickyCta } from "./StickyCta.tsx";
 import { useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { Job, Quote, ScopeDefinition, ScopeVersionRecord } from "../../shared/types.ts";
 import { buildNegotiationScript, detectPartsMarkupOutliers } from "../../shared/quoteParser.ts";
 import { generateScopeOfWorkPdf } from "../../shared/pdfGenerator.ts";
-import { formatPiEstimate, piEstimateRateNotice, preserveUnchangedAmount } from "../../shared/currencyDisplay.ts";
+import { formatStoredPi, piEstimateRateNotice, preserveUnchangedAmount } from "../../shared/currencyDisplay.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl, triggerPdfDownload } from "../lib/hash.ts";
 
 interface ScopeKitProps {
@@ -137,7 +138,7 @@ export function ScopeKit({
             const outlier = outliers.find((o) => o.quoteId === q.id);
             const script = buildNegotiationScript(q.contractorName, job.title, q.flags, outlier, piUsdRate);
             return (
-              <div key={idx} className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+              <div key={idx} className="stack" style={{ background: "#f8fafc", padding: 16, borderRadius: 10, border: "1px solid #e2e8f0" }}>
                 <div className="row-between">
                   <strong style={{ fontSize: 13.5 }}>{q.contractorName}</strong>
                   <button
@@ -217,7 +218,7 @@ export function ScopeKit({
           <span className="badge badge-info">v{job.scopeVersion}</span>
         </div>
 
-        <div className="alert alert-info" style={{ padding: "8px 10px" }}>
+        <div className="alert alert-info" style={{ padding: "8px 8px" }}>
           <strong style={{ fontSize: 12 }}>Active SHA-256 Scope Fingerprint:</strong>
           <span className="mono" data-testid="scope-hash-display">{job.scopeHash}</span>
         </div>
@@ -255,14 +256,14 @@ export function ScopeKit({
 
         <div className="grid-2">
           <div className="field">
-            <label htmlFor="all-cap">Allowance Cap (USD reference)</label>
+            <label htmlFor="all-cap">Allowance Cap (reference amount)</label>
             <input id="all-cap" className="input" type="number" min="0" value={allowanceCap} onChange={(e) => setAllowanceCap(e.target.value)} />
-            <div className="tiny">Est.: {formatPiEstimate(preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })}</div>
+            <div className="tiny">{preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }) === job.scope.allowanceCapUsd && job.scope.piAllowances?.cap ? "Saved Pi: " : "Pi estimate at the live rate: "}{formatStoredPi(preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }) === job.scope.allowanceCapUsd ? job.scope.piAllowances?.cap : undefined, preserveUnchangedAmount(allowanceCap, initialAllowanceCap, job.scope.allowanceCapUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })}</div>
           </div>
           <div className="field">
-            <label htmlFor="all-used">Allowance Used (USD reference)</label>
+            <label htmlFor="all-used">Allowance Used (reference amount)</label>
             <input id="all-used" className="input" type="number" min="0" value={allowanceUsed} onChange={(e) => setAllowanceUsed(e.target.value)} />
-            <div className="tiny">Est.: {formatPiEstimate(preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })} • {piEstimateRateNotice(piUsdRate)}</div>
+            <div className="tiny">{preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }) === job.scope.allowanceUsedUsd && job.scope.piAllowances?.used ? "Saved Pi: " : "Pi estimate at the live rate: "}{formatStoredPi(preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }) === job.scope.allowanceUsedUsd ? job.scope.piAllowances?.used : undefined, preserveUnchangedAmount(allowanceUsed, initialAllowanceUsed, job.scope.allowanceUsedUsd, { min: 0 }), piUsdRate, { withEstimateTag: true })} • {piEstimateRateNotice(piUsdRate)}</div>
           </div>
         </div>
 
@@ -310,7 +311,7 @@ export function ScopeKit({
               />
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-secondary"
                 onClick={actions.bind("sign-owner", "Could not sign the scope.", () => onSignScope("owner", ownerSigner))}
                 disabled={!ownerSigner.trim()}
                 data-testid="owner-sign-scope-btn"
@@ -356,7 +357,7 @@ export function ScopeKit({
 
         <button
           type="button"
-          className="btn btn-primary btn-full"
+          className="btn btn-secondary btn-full"
           onClick={actions.bind("export-scope", "Could not export the scope PDF.", handleExportPdf)}
           disabled={busy}
           data-testid="export-scope-pdf-btn"
@@ -367,6 +368,29 @@ export function ScopeKit({
           ScopeLock records timestamped agreements. It is not a legal service and provides no legal advice.
         </div>
       </div>
+      <StickyCta>
+        {!job.ownerSignedName ? (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={actions.bind("sign-owner", "Could not sign the scope.", () => onSignScope("owner", ownerSigner))}
+            disabled={!ownerSigner.trim()}
+            data-testid="sticky-owner-sign-btn"
+          >
+            Sign Scope as Owner
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={actions.bind("export-scope", "Could not export the scope PDF.", handleExportPdf)}
+            disabled={busy}
+            data-testid="sticky-export-scope-btn"
+          >
+            Export Scope PDF
+          </button>
+        )}
+      </StickyCta>
     </div>
   );
 }

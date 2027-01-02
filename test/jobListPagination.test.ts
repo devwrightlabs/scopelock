@@ -9,6 +9,7 @@ import { JobList } from "../src/components/JobList.tsx";
 import { PegPayPanel } from "../src/components/PegPayPanel.tsx";
 import { JOBS_PER_PAGE, paginate } from "../src/lib/pagination.ts";
 import { buildQrCells } from "../src/lib/qr.ts";
+import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import type { Job, User } from "../shared/types.ts";
 
 let baseJob: Job;
@@ -16,7 +17,7 @@ let user: User;
 
 beforeAll(async () => {
   const repo = new MemoryScopeLockRepo();
-  const env = { ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
+  const env = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
   const login = await handleFetch(
     new Request("http://127.0.0.1/api/auth/demo", { method: "POST", body: "{}" }),
     env,
@@ -50,7 +51,8 @@ function renderList(list: Job[], state: { loading?: boolean; error?: string } = 
       ActionProvider,
       null,
       createElement(JobList, {
-        jobs: list,
+        jobs: list.map((job) => ({ ...job, priceUsd: null })),
+        piUsdRate: 0.05,
         loading: state.loading ?? false,
         error: state.error ?? null,
         onRetry: noop,
@@ -60,7 +62,7 @@ function renderList(list: Job[], state: { loading?: boolean; error?: string } = 
     )
   );
 }
-const cards = (html: string) => [...html.matchAll(/data-testid="job-card-([^"]+)"/g)].map((m) => m[1]);
+const cards = (html: string) => [...html.matchAll(/data-testid="job-card-(?!price-)([^"]+)"/g)].map((m) => m[1]);
 const elements = (html: string) => (html.match(/<[a-z][^>]*>/gi) || []).length;
 
 describe("Bounded job list rendering", () => {
@@ -119,6 +121,7 @@ describe("Bounded job list rendering", () => {
         createElement(PegPayPanel, {
           user,
           job: baseJob,
+          bundle: { job: baseJob, quotes: [], scopeVersions: [], contractorLinks: [], changeOrders: [], photos: [], punchItems: [], milestones: [milestone] },
           milestones: [milestone],
           piUsdRate: 0.05,
           onUnlockOffer: async () => {},

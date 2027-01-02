@@ -14,6 +14,7 @@ import type {
   UserTier,
 } from "../shared/types.ts";
 import { generateId } from "./shield.ts";
+import { decodeQuoteLines, encodeQuoteLines } from "../shared/piStorage.ts";
 
 export interface ScopeLockRepo {
   upsertUser(piUid: string, username: string): Promise<User>;
@@ -221,6 +222,7 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
   }
 
   private mapQuote(row: Record<string, unknown>): Quote {
+    const lines = decodeQuoteLines(row.line_items_json);
     return {
       id: String(row.id),
       jobId: String(row.job_id),
@@ -235,7 +237,8 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
       totalAmount: Number(row.total_amount || 0),
       warrantyText: String(row.warranty_text || ""),
       timelineText: String(row.timeline_text || ""),
-      lineItems: parseJson(row.line_items_json, []),
+      lineItems: lines.lineItems,
+      ...(lines.piAmounts ? { piAmounts: lines.piAmounts } : {}),
       flags: parseJson(row.flags_json, []),
       licenseNumber: String(row.license_number || ""),
       licensePhotoUrl: row.license_photo_url ? String(row.license_photo_url) : null,
@@ -391,7 +394,7 @@ export class D1ScopeLockRepo implements ScopeLockRepo {
         q.totalAmount,
         q.warrantyText,
         q.timelineText,
-        JSON.stringify(q.lineItems),
+        encodeQuoteLines(q),
         JSON.stringify(q.flags),
         q.licenseNumber,
         q.licensePhotoUrl || null,

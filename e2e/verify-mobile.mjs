@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { verifyWriteErrors } from "./write-errors.mjs";
 import { verifyDomReuse } from "./dom-reuse.mjs";
+import { verifyPiUx } from "./pi-ux.mjs";
 import { verifySessionAndReads } from "./session-errors.mjs";
 
 const PORT = Number(process.env.E2E_PORT || 8788);
@@ -189,6 +190,12 @@ try {
   console.log("[6/7] Testing PegPay Project Shield & Zero-Custody Payment-Request Card...");
   await page.getByTestId("tab-pegpay").click();
   await page.getByTestId("unlock-project_shield-btn").click();
+  await page.getByTestId("payment-confirm-sheet").waitFor({ state: "visible" });
+  assert((await page.getByTestId("payment-fee").innerText()).trim() === "0.00 Pi", "Payment sheet should show the 0 fee");
+  const payLabel = (await page.getByTestId("payment-pay-btn").innerText()).trim();
+  assert(/^Pay \d+\.\d{2} Pi$/.test(payLabel), "Pay button should name the exact Pi amount, got " + payLabel);
+  await page.getByTestId("payment-pay-btn").click();
+  await page.getByTestId("payment-confirm-sheet").waitFor({ state: "hidden" });
   await page.waitForTimeout(300);
   await page.getByTestId("create-milestone-btn").click();
   await page.getByTestId("confirm-milestone-btn").waitFor({ state: "visible" });
@@ -200,6 +207,8 @@ try {
   // do not affect the console-error assertions for the normal user flow.
   console.log("Checking failed writes and retries...");
   await verifyWriteErrors(browser, BASE_URL, process.env.E2E_WRITE_ERROR_SCREENSHOT);
+  console.log("Checking Pi UX: labels, payment confirmation, price order, sticky CTA, empty states, landmarks...");
+  await verifyPiUx(browser, BASE_URL, process.env.E2E_PI_UX_SCREENSHOTS || path.join(SHOT_DIR, "pi-ux"));
   console.log("Checking cross-tab sign-out, blocked-storage reload, logout retries, and failed reads...");
   await verifySessionAndReads(browser, BASE_URL, process.env.E2E_SESSION_SCREENSHOTS || path.join(SHOT_DIR, "session"));
 

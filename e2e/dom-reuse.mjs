@@ -33,7 +33,7 @@ export async function verifyDomReuse(browser, baseUrl, screenshotDir) {
     assert.equal(all.jobs.length, 10);
 
     await page.goto(baseUrl + "/", { waitUntil: "networkidle" });
-    const cards = page.locator('[data-testid^="job-card-"]');
+    const cards = page.locator('button[data-testid^="job-card-"]');
     await cards.first().waitFor({ state: "visible" });
     assert.equal(await cards.count(), 8);
     assert.equal(await page.getByTestId("sign-in-pi-btn").isVisible(), false);
@@ -53,10 +53,10 @@ export async function verifyDomReuse(browser, baseUrl, screenshotDir) {
 
     await cards.first().click();
     await page.getByTestId("tab-xray").waitFor({ state: "visible" });
-    assert.equal(await page.locator('[data-testid^="job-card-"]:visible').count(), 0);
+    assert.equal(await page.locator('buttonbutton[data-testid^="job-card-"]:visible').count(), 0);
     await page.getByRole("button", { name: "All Jobs", exact: true }).click();
     await cards.first().waitFor({ state: "visible" });
-    assert(await firstCard.evaluate((el) => el.isConnected && el === document.querySelector('[data-testid^="job-card-"]')), "returning to All Jobs reuses the job list");
+    assert(await firstCard.evaluate((el) => el.isConnected && el === document.querySelector('button[data-testid^="job-card-"]')), "returning to All Jobs reuses the job list");
 
     await page.getByTestId("jobs-next-page").click();
     await page.getByText("Showing 9–10 of 10 jobs", { exact: true }).waitFor({ state: "visible" });
@@ -64,7 +64,7 @@ export async function verifyDomReuse(browser, baseUrl, screenshotDir) {
     assert.equal(await page.getByTestId("jobs-next-page").isDisabled(), true);
     await page.getByTestId("job-card-" + all.jobs[9].id).click();
     await page.getByTestId("tab-xray").waitFor({ state: "visible" });
-    assert.equal(await page.locator("main h1").innerText(), all.jobs[9].title);
+    assert.equal(await page.locator("main h1:visible").innerText(), all.jobs[9].title);
     await page.getByRole("button", { name: "All Jobs", exact: true }).click();
     await page.getByText("Showing 9–10 of 10 jobs", { exact: true }).waitFor({ state: "visible" });
     await page.getByTestId("jobs-prev-page").click();
@@ -89,13 +89,13 @@ export async function verifyDomReuse(browser, baseUrl, screenshotDir) {
     assert(!(await page.locator("body").textContent()).includes("Pagination job "), "signing out removes private job text");
     const signedOutMarkup = await page.locator("body").evaluate((el) => el.outerHTML);
     assert(!signedOutMarkup.includes(all.jobs[1].id), "signing out removes private job identifiers");
-    assert.equal(await page.locator("main:visible").count(), 0, "signing out hides job details");
+    assert.equal(await page.locator('[data-testid="job-detail"]:visible').count(), 0, "signing out hides job details");
     assert(await home.evaluate((el) => el.isConnected && el === document.querySelector('[data-testid="sign-in-pi-btn"]')), "homepage is reused after signing out");
     await page.getByTestId("sign-in-pi-btn").click();
     await cards.first().waitFor({ state: "visible" });
-    assert(await quoteView.evaluate((el) => !el.isConnected || Boolean(el.closest("main[hidden]"))),
+    assert(await quoteView.evaluate((el) => !el.isConnected || Boolean(el.closest('[data-testid="job-detail"][hidden]'))),
       "signing back in does not reopen the previous private job details");
-    assert(await beforeSignOut.evaluate((el) => el.isConnected && el === document.querySelector('[data-testid^="job-card-"]')),
+    assert(await beforeSignOut.evaluate((el) => el.isConnected && el === document.querySelector('button[data-testid^="job-card-"]')),
       "signing back in reuses the cleared job card");
     await page.getByRole("button", { name: "Sign Out", exact: true }).click();
     await page.getByTestId("sign-in-pi-btn").waitFor({ state: "visible" });

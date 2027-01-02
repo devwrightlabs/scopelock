@@ -1,10 +1,12 @@
 import { useJobState } from "../lib/useJobState.ts";
+import { FinalPaymentRequest } from "./FinalPaymentRequest.tsx";
+import { StickyCta } from "./StickyCta.tsx";
 import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
 import { localStore } from "../lib/storage.ts";
 import { useActions } from "./Actions.tsx";
 import { UserActionError } from "../lib/actions.ts";
-import { formatPiEstimate } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, formatPiValue, projectTotalPi, usdRefToPiEstimate } from "../../shared/currencyDisplay.ts";
 import {
   isValidIsoDate,
   parseWarrantyRecord,
@@ -30,6 +32,29 @@ export function FinalPaymentWarranty({
 }) {
   const actions = useActions();
   const check = useMemo(() => paymentReleaseCheck(bundle), [bundle]);
+  const winning = bundle.quotes.find((q) => q.id === bundle.job.winningQuoteId);
+  const releasePi = (() => {
+    if (!check.isLocked || !winning?.piAmounts) return null;
+    const approved = bundle.changeOrders
+      .filter((co) => co.status === "approved")
+      .reduce((sum, co) => sum + (Number.isFinite(co.priceDelta) ? co.priceDelta : 0), 0);
+    const base = projectTotalPi(winning, [approved], piUsdRate);
+    const paid = usdRefToPiEstimate(check.confirmedPaidUsd, piUsdRate);
+    if (base === null || paid === null) return null;
+    const round = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const lockedTotalUsd = Math.max(0, base);
+    const remainingUsd = Math.max(0, round(lockedTotalUsd - paid));
+    const holdbackRatio = check.holdbackRatio ?? 0;
+    const rawHoldbackPi = round(lockedTotalUsd * holdbackRatio);
+    return {
+      lockedTotalUsd,
+      remainingUsd,
+      holdbackUsd: Math.min(remainingUsd, rawHoldbackPi),
+      suggestedReleaseUsd: Math.max(0, round(lockedTotalUsd - rawHoldbackPi - paid)),
+    };
+  })();
+  const formatRelease = (field: "lockedTotalUsd" | "remainingUsd" | "holdbackUsd" | "suggestedReleaseUsd"): string =>
+    releasePi ? formatPiValue(releasePi[field]) : formatPiEstimate(check[field], piUsdRate);
   const key = "scopelock-warranty-" + bundle.job.id;
   const [record, setRecord] = useJobState<WarrantyRecord | null>(bundle.job.id, null);
   const [completedOn, setCompletedOn] = useJobState(bundle.job.id, "");
@@ -137,7 +162,7 @@ export function FinalPaymentWarranty({
           <dl className="stack" style={{ margin: 0 }} data-testid="release-check-totals">
             <div className="row-between">
               <dt>Locked job total (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiEstimate(check.lockedTotalUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatRelease("lockedTotalUsd")}</dd>
             </div>
             <div className="row-between">
               <dt>Confirmed paid milestones (est.)</dt>
@@ -145,16 +170,16 @@ export function FinalPaymentWarranty({
             </div>
             <div className="row-between">
               <dt>Remaining balance (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiEstimate(check.remainingUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatRelease("remainingUsd")}</dd>
             </div>
             <div className="row-between">
               <dt>Suggested holdback (est.)</dt>
-              <dd style={{ margin: 0 }}>{formatPiEstimate(check.holdbackUsd, piUsdRate)}</dd>
+              <dd style={{ margin: 0 }}>{formatRelease("holdbackUsd")}</dd>
             </div>
             <div className="row-between">
               <dt>Suggested release amount (est.)</dt>
               <dd style={{ margin: 0 }} data-testid="suggested-release-amount">
-                {formatPiEstimate(check.suggestedReleaseUsd, piUsdRate)}
+                {formatRelease("suggestedReleaseUsd")}
               </dd>
             </div>
           </dl>
@@ -178,6 +203,8 @@ export function FinalPaymentWarranty({
           and does not change the job record. Pay the contractor directly, non-custodial.
         </p>
       </section>
+
+      {check.isLocked && winning && <FinalPaymentRequest bundle={bundle} />}
 
       <section className="card stack">
         <p className="tiny">After the crew leaves</p>
@@ -204,7 +231,7 @@ export function FinalPaymentWarranty({
             <div>{warranty.detail}</div>
           </div>
         )}
-        <form className="stack" onSubmit={saveWarranty}>
+        <form id="warranty-form" className="stack" onSubmit={saveWarranty}>
           <label htmlFor="warranty-done">Job completion date</label>
           <input
             id="warranty-done"
@@ -224,7 +251,7 @@ export function FinalPaymentWarranty({
             value={months}
             onChange={(e) => setMonths(e.target.value)}
           />
-          <button type="submit" className="btn btn-primary btn-full">Save warranty on this device</button>
+
         </form>
         <form className="stack" onSubmit={addCallback}>
           <label htmlFor="callback-note">Log a callback</label>
@@ -254,6 +281,11 @@ export function FinalPaymentWarranty({
           </ul>
         )}
       </section>
+      <StickyCta>
+        <button type="submit" form="warranty-form" className="btn btn-primary" data-testid="sticky-save-warranty-btn">
+          Save warranty on this device
+        </button>
+      </StickyCta>
     </div>
   );
 }

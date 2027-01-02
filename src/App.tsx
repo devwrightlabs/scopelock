@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Job, JobBundle, JobCategory, JobDomain, User } from "../shared/types.ts";
+import type { Job, JobBundle, JobCategory, JobDomain, JobListItem, User } from "../shared/types.ts";
 import { detectScopeDrift } from "../shared/driftDetector.ts";
 import { adoptRemoteSignIn, api, applyRemoteSignOut, clearLocalSession, recheckSession, syncSignedOutFromOtherTabs } from "./lib/api.ts";
 import { startSessionSync } from "./lib/sessionSync.ts";
@@ -39,7 +39,7 @@ export function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying">("none");
 
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobs, setJobs] = useState<JobListItem[]>([]);
   const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState<string | null>(null);
 
@@ -316,7 +316,7 @@ export function App() {
             <span className="brand-sub">{user ? "@" + user.username : "Home & Auto Job Shield"}</span>
           </div>
         </div>
-          <div className="row" style={{ gap: 6 }} hidden={!user}>
+          <div className="row" style={{ gap: 8 }} hidden={!user}>
               <button
                 hidden={!activeJobId}
                 type="button"
@@ -328,6 +328,7 @@ export function App() {
                   setBundleLoading(false);
                   setBundleError(null);
                   setLatestShareUrl(null);
+                  void refreshJobs();
                 }}
               >
                 All Jobs
@@ -365,6 +366,7 @@ export function App() {
             </div>
           </div>
           )}
+        <main>
         <Homepage
           hidden={Boolean(user)}
           signingIn={signingIn}
@@ -376,6 +378,7 @@ export function App() {
           signedOut={!user}
           hidden={!user || Boolean(activeJobId)}
           jobs={user ? jobs : []}
+           piUsdRate={piUsdRate > 0 ? piUsdRate : null}
           loading={jobsLoading}
           error={jobsError}
           onRetry={refreshJobs}
@@ -393,7 +396,7 @@ export function App() {
           }) => {
             const res = await api.createJob(payload);
             bundleRequest.current++;
-            setJobs((prev) => [res.job, ...prev]);
+            setJobs((prev) => [{ ...res.job, priceUsd: null }, ...prev]);
             setActiveJobId(res.job.id);
             setBundle(res.bundle);
             setActiveTab("xray");
@@ -411,7 +414,7 @@ export function App() {
             </div>
           )}
           {(user || bundle) && (activeJobId || bundle) ? (
-        <main className="main-pad" inert={!user} hidden={!user || !activeJobId || Boolean(bundle && bundle.job.id !== activeJobId)}>
+        <div className="main-pad" data-testid="job-detail" inert={!user} hidden={!user || !activeJobId || Boolean(bundle && bundle.job.id !== activeJobId)}>
           {bundleError && activeJobId && (!bundle || bundle.job.id === activeJobId) && (
             <ErrorBanner message={bundleError} onRetry={() => activeJobId && refreshBundle(activeJobId)} />
           )}
@@ -421,7 +424,7 @@ export function App() {
             <>
               {bundleLoading && !bundleError && <LoadingSkeleton lines={5} />}
               <div className="job-detail-content" hidden={bundleLoading || Boolean(bundleError)}>
-              <div className="card stack" style={{ gap: 6, padding: "12px 14px" }}>
+              <div className="card stack" style={{ gap: 8, padding: "16px 16px" }}>
                 <div className="row-between">
                   <h1 className="h2" style={{ margin: 0 }}>{bundle.job.title}</h1>
                   <span className="badge badge-info">{bundle.job.status.replace("_", " ")}</span>
@@ -609,6 +612,7 @@ export function App() {
                   <PegPayPanel
                     user={user ?? SIGNED_OUT_USER}
                     job={bundle.job}
+                    bundle={bundle}
                     winningQuote={winningQuote}
                     milestones={bundle.milestones}
                     piUsdRate={piUsdRate}
@@ -636,8 +640,9 @@ export function App() {
               </div>
             </>
             ) : null}
-        </main>
+        </div>
           ) : null}
+        </main>
         </>
       )}
 

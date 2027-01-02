@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { Job, JobBundle, Quote } from "./types.ts";
 import { computeLockedTotal } from "./driftDetector.ts";
-import { formatPiEstimate, piEstimateRateNotice } from "./currencyDisplay.ts";
+import { formatPiEstimate, formatPiValue, formatStoredPi, projectTotalPi, piEstimateRateNotice } from "./currencyDisplay.ts";
 
 function sanitizePdfText(input: string): string {
   return String(input || "")
@@ -155,14 +155,14 @@ export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote, piU
       );
     }
     w.line(
-      "Parts: " + formatPiEstimate(winningQuote.partsTotal, piUsdRate) +
-        "  |  Labor: " + formatPiEstimate(winningQuote.laborTotal, piUsdRate) +
-        "  |  Other: " + formatPiEstimate(winningQuote.otherTotal, piUsdRate) +
-        "  |  Total: " + formatPiEstimate(winningQuote.totalAmount, piUsdRate) + " (est.)",
+      "Parts: " + formatStoredPi(winningQuote.piAmounts?.parts, winningQuote.partsTotal, piUsdRate) +
+        "  |  Labor: " + formatStoredPi(winningQuote.piAmounts?.labor, winningQuote.laborTotal, piUsdRate) +
+        "  |  Other: " + formatStoredPi(winningQuote.piAmounts?.other, winningQuote.otherTotal, piUsdRate) +
+        "  |  Total: " + formatStoredPi(winningQuote.piAmounts?.total, winningQuote.totalAmount, piUsdRate) + " (est.)",
       { bold: true }
     );
     for (const item of winningQuote.lineItems) {
-      w.line("* [" + item.category.toUpperCase() + "] " + item.description + ": " + formatPiEstimate(item.amount, piUsdRate), { indent: 10 });
+      w.line("* [" + item.category.toUpperCase() + "] " + item.description + ": " + formatStoredPi(item.piAmount, item.amount, piUsdRate), { indent: 10 });
     }
     w.spacer(4);
   }
@@ -183,7 +183,7 @@ export async function generateScopeOfWorkPdf(job: Job, winningQuote?: Quote, piU
   w.line("Warranty Terms: " + job.scope.warrantyTerms);
   w.line("Timeline: " + job.scope.timelineTerms);
   w.line("Cleanup & Disposal: " + job.scope.cleanupAndDisposal);
-  w.line("Included Revisions: " + job.scope.maxRevisions + "  |  Allowance Cap: " + formatPiEstimate(job.scope.allowanceCapUsd, piUsdRate, { withEstimateTag: true }));
+  w.line("Included Revisions: " + job.scope.maxRevisions + "  |  Allowance Cap: " + formatStoredPi(job.scope.piAllowances?.cap, job.scope.allowanceCapUsd, piUsdRate, { withEstimateTag: true }));
   w.line("Payment Terms: " + job.scope.paymentScheduleNote);
   w.spacer(6);
 
@@ -221,9 +221,9 @@ export async function generateEvidencePackPdf(bundle: JobBundle, piUsdRate?: num
 
   w.heading("1. Financial & Hash Verification Summary");
   w.line(piEstimateRateNotice(piUsdRate), { size: 9, muted: true });
-  w.line("Original Agreed Total: " + formatPiEstimate(totals.baseTotal, piUsdRate, { withEstimateTag: true }), { bold: true });
+  w.line("Original Agreed Total: " + formatStoredPi(winningQuote?.piAmounts?.total, totals.baseTotal, piUsdRate, { withEstimateTag: true }), { bold: true });
   w.line("Approved Change Orders Delta: " + formatPiEstimate(totals.approvedDelta, piUsdRate, { signed: true, withEstimateTag: true }) + " (" + totals.growthPercent + "%)");
-  w.line("Current Locked Project Total: " + formatPiEstimate(totals.lockedTotal, piUsdRate, { withEstimateTag: true }), { bold: true });
+  w.line("Current Locked Project Total: " + (winningQuote?.piAmounts ? formatPiValue(projectTotalPi(winningQuote, [totals.approvedDelta], piUsdRate)) : formatPiEstimate(totals.lockedTotal, piUsdRate, { withEstimateTag: true })), { bold: true });
   w.line("Active Scope Version: v" + job.scopeVersion);
   w.line("Active SHA-256 Scope Hash: " + (job.scopeHash || "unhashed"), { size: 8.5 });
   w.line("Owner Signature: " + (job.ownerSignedName || "Pending") + (job.ownerSignedAt ? " @ " + job.ownerSignedAt : ""));
@@ -237,7 +237,7 @@ export async function generateEvidencePackPdf(bundle: JobBundle, piUsdRate?: num
     for (const q of quotes) {
       const tag = q.id === job.winningQuoteId ? " [SELECTED]" : "";
       w.line(
-        "* " + q.contractorName + tag + " - Total: " + formatPiEstimate(q.totalAmount, piUsdRate) + " (Parts " + formatPiEstimate(q.partsTotal, piUsdRate) + ", Labor " + formatPiEstimate(q.laborTotal, piUsdRate) + ", est.)",
+        "* " + q.contractorName + tag + " - Total: " + formatStoredPi(q.piAmounts?.total, q.totalAmount, piUsdRate) + " (Parts " + formatStoredPi(q.piAmounts?.parts, q.partsTotal, piUsdRate) + ", Labor " + formatStoredPi(q.piAmounts?.labor, q.laborTotal, piUsdRate) + ", est.)",
         { bold: q.id === job.winningQuoteId }
       );
       w.line("  Warranty: " + q.warrantyText + "  |  Timeline: " + q.timelineText + "  |  Flags: " + q.flags.length, { size: 9, muted: true });

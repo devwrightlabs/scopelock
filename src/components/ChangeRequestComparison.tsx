@@ -4,7 +4,8 @@ import {
   CREDIT_EXCEEDS_TOTAL_MESSAGE,
   selectedWinningQuote,
 } from "../../shared/changeRequestComparison.ts";
-import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, formatPiValue, formatStoredPi, piEstimateRateNotice, projectTotalPi } from "../../shared/currencyDisplay.ts";
+import { computeLockedTotal } from "../../shared/driftDetector.ts";
 
 interface ChangeRequestComparisonProps {
   job: Job;
@@ -25,6 +26,11 @@ export function ChangeRequestComparisonPanel({
   const comparisons = buildChangeRequestComparisons(job, winningQuote, changeOrders, scopeVersions, quotes);
   const scopeLocked = comparisons.length > 0 ? comparisons[0].scopeLocked : false;
   const quoting = job.status === "quoting";
+  const approvedDelta = computeLockedTotal(winningQuote, changeOrders).approvedDelta;
+  const projectPi = (legacyValue: number, extraDelta = 0): string =>
+    winningQuote?.piAmounts
+      ? formatPiValue(projectTotalPi(winningQuote, [approvedDelta, extraDelta], piUsdRate))
+      : formatPiEstimate(legacyValue, piUsdRate);
   const decidedCount = changeOrders.filter((c) => c.status !== "pending").length;
 
   return (
@@ -59,7 +65,7 @@ export function ChangeRequestComparisonPanel({
             <article
               key={idx}
               className="stack"
-              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 12, gap: 8 }}
+              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16, gap: 8 }}
               data-testid={"co-compare-" + c.coNumber}
             >
               <div className="row-between">
@@ -95,25 +101,25 @@ export function ChangeRequestComparisonPanel({
                 </div>
               )}
 
-              <div className="stack" style={{ gap: 6 }}>
-                <div className="row-between" style={{ background: "#f8fafc", borderRadius: 10, padding: "10px 12px" }}>
+              <div className="stack" style={{ gap: 8 }}>
+                <div className="row-between" style={{ background: "#f8fafc", borderRadius: 10, padding: "8px 16px" }}>
                   <span style={{ fontSize: 13, fontWeight: 700 }} data-testid={"co-compare-now-label-" + c.coNumber}>
                     {c.scopeLocked ? "Locked total now" : c.hasWinningQuote ? "Unlocked quote total now" : "Scope not locked yet"}
                   </span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-now-" + c.coNumber}>
-                    {formatPiEstimate(c.currentLockedTotal, piUsdRate)}
+                    {projectPi(c.currentLockedTotal)}
                   </span>
                 </div>
-                <div className="row-between" style={{ background: "#ecfdf5", borderRadius: 10, padding: "10px 12px" }}>
+                <div className="row-between" style={{ background: "#ecfdf5", borderRadius: 10, padding: "8px 16px" }}>
                   <span style={{ fontSize: 13, fontWeight: 700 }}>If this request is approved</span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-approve-" + c.coNumber}>
-                    {c.creditExceedsTotal ? "Cannot approve" : formatPiEstimate(c.totalIfApproved, piUsdRate)}
+                    {c.creditExceedsTotal ? "Cannot approve" : projectPi(c.totalIfApproved, Number.isFinite(c.priceDelta) ? c.priceDelta : 0)}
                   </span>
                 </div>
-                <div className="row-between" style={{ background: "#fef2f2", borderRadius: 10, padding: "10px 12px" }}>
+                <div className="row-between" style={{ background: "#fef2f2", borderRadius: 10, padding: "8px 16px" }}>
                   <span style={{ fontSize: 13, fontWeight: 700 }}>If this request is declined</span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-decline-" + c.coNumber}>
-                    {formatPiEstimate(c.totalIfDeclined, piUsdRate)}
+                    {projectPi(c.totalIfDeclined)}
                   </span>
                 </div>
               </div>
@@ -128,7 +134,7 @@ export function ChangeRequestComparisonPanel({
               {c.growthIfApprovedPercent !== null && c.hasWinningQuote && !c.creditExceedsTotal && (
                 <div className="tiny">
                   Approving makes the job {c.growthIfApprovedPercent >= 0 ? "+" : ""}
-                  {c.growthIfApprovedPercent}% versus the original winning quote of {formatPiEstimate(c.baseTotal, piUsdRate)}.
+                  {c.growthIfApprovedPercent}% versus the original winning quote of {formatStoredPi(winningQuote?.piAmounts?.total, c.baseTotal, piUsdRate)}.
                 </div>
               )}
 

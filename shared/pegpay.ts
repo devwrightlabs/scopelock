@@ -79,9 +79,10 @@ export function buildDirectPaymentRequestCard(params: {
   jobTitle: string;
   milestoneTitle: string;
   piUsdRate?: number;
+  exactPi?: number;
 }): DirectPaymentRequestCard {
   const cleanHandle = (params.contractorPiUsername || "contractor").replace(/^@+/, "").trim();
-  const piAmount = usdToPi(params.amountUsd, params.piUsdRate);
+  const piAmount = params.exactPi !== undefined ? params.exactPi : usdToPi(params.amountUsd, params.piUsdRate);
   const memo = ("ScopeLock: " + params.jobTitle + " - " + params.milestoneTitle).slice(0, 80);
   const piPayUri =
     "pi://pay?to=" +

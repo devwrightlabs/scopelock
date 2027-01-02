@@ -1,4 +1,5 @@
 import { ScopeLockLogo } from "./Logo.tsx";
+import { StickyCta } from "./StickyCta.tsx";
 
 interface HomepageProps {
   signingIn: boolean;
@@ -14,9 +15,9 @@ export function Homepage({
   hidden = false,
 }: HomepageProps) {
   return (
-    <div className="main-pad" hidden={hidden} style={{ paddingTop: 18 }}>
-      <section className="card-dark stack" style={{ gap: 14 }}>
-        <div className="row" style={{ gap: 12 }}>
+    <div hidden={hidden} className="main-pad" style={{ paddingTop: 16 }}>
+      <section className="card-dark stack" style={{ gap: 16 }}>
+        <div className="row" style={{ gap: 16 }}>
           <ScopeLockLogo size={44} />
           <div>
             <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: "-0.02em" }}>ScopeLock</div>
@@ -24,23 +25,13 @@ export function Homepage({
           </div>
         </div>
 
-        <h1 className="h1" style={{ color: "#ffffff", marginTop: 4 }}>
+        <h1 className="h1" style={{ color: "#ffffff", marginTop: 8 }}>
           Stop getting burned by vague repair quotes and surprise mid-job add-ons.
         </h1>
 
         <p style={{ margin: 0, fontSize: 14.5, color: "#cbd5e1", lineHeight: 1.5 }}>
           Compare 2-5 contractor or mechanic quotes side by side, catch missing permits and parts markups before you sign, lock every extra into a 15-second photo Change Order, and export a small-claims-ready PDF pack in one tap.
         </p>
-
-        <button
-          type="button"
-          className="btn btn-pi"
-          onClick={onSignInWithPi}
-          disabled={signingIn}
-          data-testid="sign-in-pi-btn"
-        >
-          {signingIn ? "Signing in with Pi..." : "Sign in with Pi"}
-        </button>
 
         <div style={{ fontSize: 12, color: "#94a3b8", textAlign: "center" }}>
           {localSandboxAuth
@@ -51,7 +42,7 @@ export function Homepage({
 
       <section className="card stack">
         <div className="h2">How ScopeLock protects every Home &amp; Auto job</div>
-        <div className="stack" style={{ gap: 10 }}>
+        <div className="stack" style={{ gap: 8 }}>
           <div className="row" style={{ alignItems: "flex-start", flexWrap: "nowrap" }}>
             <span className="badge badge-info">1</span>
             <div>
@@ -83,7 +74,7 @@ export function Homepage({
         </div>
       </section>
 
-      <section className="card stack" style={{ gap: 6 }}>
+      <section className="card stack" style={{ gap: 8 }}>
         <div className="row-between">
           <span className="h3" style={{ margin: 0 }}>Non-Custodial by Design</span>
           <span className="badge badge-ok">Zero Escrow</span>
@@ -93,6 +84,17 @@ export function Homepage({
         </p>
         <div className="pegpay-attr">Powered by PegPay</div>
       </section>
+      <StickyCta>
+        <button
+          type="button"
+          className="btn btn-pi"
+          onClick={onSignInWithPi}
+          disabled={signingIn}
+          data-testid="sign-in-pi-btn"
+        >
+          {signingIn ? "Signing in with Pi..." : "Sign in with Pi"}
+        </button>
+      </StickyCta>
     </div>
   );
 }

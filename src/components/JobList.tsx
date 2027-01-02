@@ -1,12 +1,15 @@
 import { useActions } from "./Actions.tsx";
 import { useRef, useState } from "react";
 import { JOBS_PER_PAGE, paginate } from "../lib/pagination.ts";
-import type { Job, JobCategory, JobDomain } from "../../shared/types.ts";
+import type { JobCategory, JobDomain, JobListItem } from "../../shared/types.ts";
+import { formatPiEstimate } from "../../shared/currencyDisplay.ts";
 import { CATEGORY_TEMPLATES } from "../../shared/quoteParser.ts";
 import { EmptyState, ErrorBanner, LoadingSkeleton } from "./UiStates.tsx";
+import { StickyCta } from "./StickyCta.tsx";
 
 interface JobListProps {
-  jobs: Job[];
+  jobs: JobListItem[];
+  piUsdRate: number | null;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
@@ -26,6 +29,7 @@ const AUTO_CATS: JobCategory[] = ["brakes", "transmission", "bodywork", "diagnos
 
 export function JobList({
   jobs,
+  piUsdRate,
   loading,
   error,
   onRetry,
@@ -108,7 +112,7 @@ export function JobList({
   };
 
   return (
-    <div className="main-pad" hidden={hidden}>
+    <div hidden={hidden} className="main-pad">
       <div className="row-between">
         <div>
           <h1 ref={headingRef} tabIndex={-1} className="h2" style={{ margin: 0, scrollMarginTop: 16 }}>Your Protected Jobs</h1>
@@ -116,28 +120,29 @@ export function JobList({
         </div>
         <button
           type="button"
-          className="btn btn-primary"
-          onClick={() => setShowCreate((v) => !v)}
-          data-testid="new-job-toggle-btn"
+          className="btn-quiet"
+          hidden={!showCreate || signedOut}
+          onClick={() => setShowCreate(false)}
+          data-testid={showCreate && !signedOut ? "new-job-toggle-btn" : undefined}
         >
-          {showCreate && !signedOut ? "Close" : "+ New Job"}
+          Close
         </button>
       </div>
 
       {(showCreate || createMounted) && (
-        <form hidden={!showCreate || signedOut} className="card stack" onSubmit={actions.submit("create-job", "Could not create the job.", handleSubmit)} data-testid="create-job-form">
+        <form id="create-job-form" hidden={!showCreate || signedOut} className="card stack" onSubmit={actions.submit("create-job", "Could not create the job.", handleSubmit)} data-testid="create-job-form">
           <div className="h2" style={{ margin: 0 }}>Start a Protected Job</div>
           <div className="grid-2">
             <button
               type="button"
-              className={"btn " + (domain === "home" ? "btn-primary" : "btn-secondary")}
+              className={"btn " + (domain === "home" ? "btn-secondary is-selected" : "btn-secondary")}
               onClick={() => handleDomainSwitch("home")}
             >
               Home Repair
             </button>
             <button
               type="button"
-              className={"btn " + (domain === "auto" ? "btn-primary" : "btn-secondary")}
+              className={"btn " + (domain === "auto" ? "btn-secondary is-selected" : "btn-secondary")}
               onClick={() => handleDomainSwitch("auto")}
             >
               Auto Repair
@@ -185,9 +190,7 @@ export function JobList({
 
           {formErr && !signedOut && <div className="alert alert-high">{formErr}</div>}
 
-          <button type="submit" className="btn btn-primary btn-full" disabled={submitting} data-testid="create-job-submit">
-            {submitting ? "Creating Job..." : "Create Job & Open Quote X-Ray"}
-          </button>
+
         </form>
       )}
 
@@ -198,8 +201,7 @@ export function JobList({
         <EmptyState
           title="No repair jobs yet"
           description="Create your first Home or Auto repair job to compare 2-5 quotes side by side and catch hidden add-ons before you sign."
-          actionLabel="Start Your First Job"
-          onAction={() => setShowCreate(true)}
+
         />
       )}
       {(listMounted || (!loading && !signedOut && jobs.length > 0)) && (
@@ -212,10 +214,13 @@ export function JobList({
               type="button"
               className="card stack"
               hidden={!job}
-              style={{ textAlign: "left", cursor: "pointer", gap: 6 }}
+              style={{ textAlign: "left", cursor: "pointer", gap: 8 }}
               onClick={() => { if (job) onSelectJob(job.id); }}
               data-testid={job ? "job-card-" + job.id : undefined}
             >
+              <div className="job-card-price" data-testid={job ? "job-card-price-" + job.id : undefined}>
+                {job ? (job.priceUsd === null ? "No quote yet" : formatPiEstimate(job.priceUsd, piUsdRate)) : " "}
+              </div>
               <div className="row-between" style={{ width: "100%" }}>
                 <span className="h2" style={{ margin: 0 }}>{job ? job.title : " "}</span>
                 <span
@@ -230,7 +235,7 @@ export function JobList({
                   {job ? job.status.replace("_", " ") : " "}
                 </span>
               </div>
-              <div className="row" style={{ gap: 6 }}>
+              <div className="row" style={{ gap: 8 }}>
                 <span className="badge badge-neutral">
                   {job ? job.domain.toUpperCase() + " • " + (CATEGORY_TEMPLATES[job.category]?.label || job.category) : " "}
                 </span>
@@ -271,6 +276,17 @@ export function JobList({
           )}
         </div>
       )}
+      <StickyCta>
+        {showCreate ? (
+          <button type="submit" form="create-job-form" className="btn btn-primary" disabled={submitting} data-testid="create-job-submit">
+            {submitting ? "Creating Job..." : "Create Job & Open Quote X-Ray"}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" onClick={() => setShowCreate(true)} data-testid="new-job-toggle-btn">
+            {jobs.length === 0 && !loading && !error ? "Start Your First Job" : "+ New Job"}
+          </button>
+        )}
+      </StickyCta>
     </div>
   );
 }

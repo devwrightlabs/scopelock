@@ -1,9 +1,11 @@
 import { localStore } from "./storage.ts";
+import type { FinalPayment } from "../../shared/finalPayment.ts";
 import { ApiError } from "./actions.ts";
 import type {
   ChangeOrder,
   ContractorLink,
   Job,
+  JobListItem,
   JobBundle,
   JobCategory,
   JobDomain,
@@ -227,7 +229,7 @@ export const api = {
     if (retrySession === previous) retrySession = null;
   },
 
-  listJobs: () => apiFetch<{ jobs: Job[] }>("/api/jobs"),
+  listJobs: () => apiFetch<{ jobs: JobListItem[] }>("/api/jobs"),
 
   createJob: (payload: {
     title: string;
@@ -368,6 +370,9 @@ export const api = {
       piUsdRate: number;
       offers: { id: string; name: string; usdPrice: number; piAmount: number; billingLabel: string }[];
     }>("/api/pegpay/quote"),
+
+  getFinalPayment: (jobId: string) =>
+    apiFetch<{ payment: FinalPayment }>("/api/jobs/" + jobId + "/final-payment"),
 
   unlockPegPayOffer: (offerId: "project_shield" | "pro_contractor", jobId?: string, pegpayPaymentId?: string) =>
     apiFetch<{ ok: boolean; user: User; piAmount: number; pegpayPaymentId: string }>("/api/pegpay/unlock", {

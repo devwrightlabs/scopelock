@@ -1,7 +1,8 @@
+import { StickyCta } from "./StickyCta.tsx";
 import { ActionErrors, useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { ChangeOrder, Job, Quote } from "../../shared/types.ts";
-import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
+import { formatPiEstimate, formatStoredPi, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
 import { api } from "../lib/api.ts";
 import { createSamplePhotoDataUrl, readFileAsDataUrl } from "../lib/hash.ts";
 import { ScopeLockLogo } from "./Logo.tsx";
@@ -132,17 +133,17 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
 
         {!loading && !error && job && (
           <>
-            <div className="card-dark stack" style={{ gap: 6 }}>
+            <div className="card-dark stack" style={{ gap: 8 }}>
               <span className="badge badge-info" style={{ alignSelf: "flex-start" }}>Zero-Login Portal</span>
               <div className="h2" style={{ margin: 0, color: "#fff" }}>{job.title}</div>
               <div style={{ fontSize: 12.5, color: "#cbd5e1" }}>
-                Scope v{job.scopeVersion} • Agreed Base: {formatPiEstimate(winningQuote?.totalAmount ?? 0, rate, { withEstimateTag: true })}
+                Scope v{job.scopeVersion} • Agreed Base: {formatStoredPi(winningQuote?.piAmounts?.total, winningQuote?.totalAmount ?? 0, rate, { withEstimateTag: true })}
               </div>
               <div className="mono" style={{ color: "#94a3b8" }}>SHA-256: {job.scopeHash.slice(0, 28)}...</div>
             </div>
 
             {/* 15-Second Change Order Submission */}
-            <form className="card stack" onSubmit={actions.submit("contractor-change-order", "Could not send the change order.", handleSubmitCO)} data-testid="contractor-co-form">
+            <form id="contractor-co-form" className="card stack" onSubmit={actions.submit("contractor-change-order", "Could not send the change order.", handleSubmitCO)} data-testid="contractor-co-form">
               <div className="h2" style={{ margin: 0 }}>Propose 15-Second Change Order</div>
               <div className="tiny">Log extra work with a photo &amp; fixed price before starting so you get paid cleanly.</div>
 
@@ -174,7 +175,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
               </div>
               <div className="grid-2">
                 <div className="field">
-                  <label htmlFor="c-price">Price Delta (USD reference)</label>
+                  <label htmlFor="c-price">Price Delta (reference amount)</label>
                   <input
                     id="c-price"
                     className="input"
@@ -185,7 +186,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
                     onChange={(e) => setPriceDelta(e.target.value)}
                     data-testid="contractor-co-price"
                   />
-                  <div className="tiny">{priceDelta.trim() ? "Est.: " + formatPiEstimate(Number(priceDelta), rate, { signed: true, withEstimateTag: true }) : piEstimateRateNotice(rate)}</div>
+                  <div className="tiny">{priceDelta.trim() ? "Pi estimate at the live rate: " + formatPiEstimate(Number(priceDelta), rate, { signed: true }) : "Shown as a Pi estimate at the live rate."}</div>
                 </div>
                 <div className="field">
                   <label htmlFor="c-time">Timeline Impact</label>
@@ -205,14 +206,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
                   })}
                 />
               </div>
-              <button
-                type="submit"
-                className="btn btn-primary btn-full"
-                disabled={submitting || !description.trim()}
-                data-testid="contractor-co-submit"
-              >
-                {submitting ? "Sending..." : "Send Change Order to Owner"}
-              </button>
+
             </form>
 
             {/* Scope Co-Sign */}
@@ -230,7 +224,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
                 <strong>Excluded:</strong> {job.scope.excluded.join(" • ")}
               </div>
               {!job.contractorSignedName && (
-                <button type="button" className="btn btn-success btn-full" onClick={actions.bind("contractor-sign", "Could not sign the scope.", handleCoSign)} disabled={submitting}>
+                <button type="button" className="btn btn-secondary btn-full" onClick={actions.bind("contractor-sign", "Could not sign the scope.", handleCoSign)} disabled={submitting}>
                   Co-Sign Scope of Work v{job.scopeVersion}
                 </button>
               )}
@@ -240,7 +234,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
               <div className="card stack">
                 <div className="h3" style={{ margin: 0 }}>Submitted Change Orders ({changeOrders.length})</div>
                 {changeOrders.map((co) => (
-                  <div key={co.id} className="row-between" style={{ padding: "6px 0", borderTop: "1px solid #e2e8f0" }}>
+                  <div key={co.id} className="row-between" style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
                     <div>
                       <strong>{co.coNumber}</strong>: {co.description} ({formatPiEstimate(co.priceDelta, rate, { signed: true, withEstimateTag: true })})
                     </div>
@@ -254,6 +248,19 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
           </>
         )}
       </main>
+      {job && !error && !loading && (
+        <StickyCta>
+          <button
+            type="submit"
+            form="contractor-co-form"
+            className="btn btn-primary"
+            disabled={submitting || !description.trim()}
+            data-testid="contractor-co-submit"
+          >
+            {submitting ? "Sending..." : "Send Change Order to Owner"}
+          </button>
+        </StickyCta>
+      )}
     </div>
   );
 }
