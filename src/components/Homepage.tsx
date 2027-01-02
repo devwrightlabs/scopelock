@@ -4,15 +4,17 @@ interface HomepageProps {
   signingIn: boolean;
   localSandboxAuth: boolean;
   onSignInWithPi: () => void;
+  hidden?: boolean;
 }
 
 export function Homepage({
   signingIn,
   localSandboxAuth,
   onSignInWithPi,
+  hidden = false,
 }: HomepageProps) {
   return (
-    <div className="main-pad" style={{ paddingTop: 18 }}>
+    <div className="main-pad" hidden={hidden} style={{ paddingTop: 18 }}>
       <section className="card-dark stack" style={{ gap: 14 }}>
         <div className="row" style={{ gap: 12 }}>
           <ScopeLockLogo size={44} />

@@ -1,5 +1,6 @@
 import { useActions } from "./Actions.tsx";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { JOBS_PER_PAGE, paginate } from "../lib/pagination.ts";
 import type { Job, JobCategory, JobDomain } from "../../shared/types.ts";
 import { CATEGORY_TEMPLATES } from "../../shared/quoteParser.ts";
 import { EmptyState, ErrorBanner, LoadingSkeleton } from "./UiStates.tsx";
@@ -10,6 +11,7 @@ interface JobListProps {
   error: string | null;
   onRetry: () => void;
   onSelectJob: (jobId: string) => void;
+  hidden?: boolean;
   onCreateJob: (payload: {
     title: string;
     domain: JobDomain;
@@ -28,9 +30,18 @@ export function JobList({
   onRetry,
   onSelectJob,
   onCreateJob,
+  hidden = false,
 }: JobListProps) {
   const actions = useActions();
   const [showCreate, setShowCreate] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const [page, setPage] = useState(0);
+  const jobPage = paginate(jobs, page, JOBS_PER_PAGE);
+  const changePage = (next: number) => {
+    setPage(next);
+    headingRef.current?.focus({ preventScroll: true });
+    headingRef.current?.scrollIntoView({ block: "start" });
+  };
   const [domain, setDomain] = useState<JobDomain>("home");
   const [category, setCategory] = useState<JobCategory>("plumbing");
   const [title, setTitle] = useState("");
@@ -63,16 +74,17 @@ export function JobList({
       setTitle("");
       setAsset("");
       setShowCreate(false);
+      setPage(0);
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <div className="main-pad">
+    <div className="main-pad" hidden={hidden}>
       <div className="row-between">
         <div>
-          <h1 className="h2" style={{ margin: 0 }}>Your Protected Jobs</h1>
+          <h1 ref={headingRef} tabIndex={-1} className="h2" style={{ margin: 0, scrollMarginTop: 16 }}>Your Protected Jobs</h1>
           <div className="tiny">Compare quotes, lock scope &amp; shield change orders</div>
         </div>
         <button
@@ -165,7 +177,7 @@ export function JobList({
         />
       ) : (
         <div className="stack">
-          {jobs.map((job) => (
+          {jobPage.visible.map((job) => (
             <button
               key={job.id}
               type="button"
@@ -199,6 +211,33 @@ export function JobList({
               {job.propertyOrVehicle && <div className="tiny">{job.propertyOrVehicle}</div>}
             </button>
           ))}
+          {jobPage.pageCount > 1 && (
+            <nav className="card stack" aria-label="Job list pages" data-testid="job-list-pagination">
+              <div className="tiny" aria-live="polite" style={{ textAlign: "center" }}>
+                Showing {jobPage.start + 1}–{jobPage.end} of {jobs.length} jobs
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={jobPage.page === 0}
+                  onClick={() => changePage(jobPage.page - 1)}
+                  data-testid="jobs-prev-page"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={jobPage.page === jobPage.pageCount - 1}
+                  onClick={() => changePage(jobPage.page + 1)}
+                  data-testid="jobs-next-page"
+                >
+                  Next
+                </button>
+              </div>
+            </nav>
+          )}
         </div>
       )}
     </div>

@@ -36,7 +36,7 @@ export function App() {
   const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying" | "failed">("none");
 
   const [jobs, setJobs] = useState<Job[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState<string | null>(null);
 
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -134,6 +134,7 @@ export function App() {
         throw new UserActionError("Open ScopeLock inside Pi Browser to sign in with Pi.");
       }
       setLogoutNotice("none");
+      setJobsLoading(true);
       setUser(signedInUser);
     } finally {
       setSigningIn(false);
@@ -144,6 +145,7 @@ export function App() {
     clearLocalSession();
     resetActions();
     setUser(null);
+    setJobsLoading(true);
     setActiveJobId(null);
     setBundle(null);
     setJobs([]);
@@ -225,9 +227,9 @@ export function App() {
         <div className="main-pad">
           <LoadingSkeleton lines={4} />
         </div>
-      ) : !user ? (
+      ) : (
         <>
-        {logoutNotice !== "none" && (
+        {!user && logoutNotice !== "none" && (
           <div style={{ margin: "16px 16px 0" }}>
             <div className="alert alert-medium" role="alert" data-testid="logout-notice">
               <span style={{ fontSize: 13 }}>
@@ -246,18 +248,20 @@ export function App() {
                     {logoutNotice === "retrying" ? "Retrying..." : "Retry"}
                   </button>
                 </div>
-              )}
+                )}
             </div>
           </div>
-        )}
+          )}
         <Homepage
+          hidden={Boolean(user)}
           signingIn={signingIn}
           localSandboxAuth={localSandboxAuth}
           onSignInWithPi={actions.bind("sign-in", "Could not sign in.", handleSignInWithPi)}
         />
-        </>
-      ) : !activeJobId ? (
+          {user && (
         <JobList
+          key={user.id}
+          hidden={Boolean(activeJobId)}
           jobs={jobs}
           loading={jobsLoading}
           error={jobsError}
@@ -282,7 +286,8 @@ export function App() {
             notify("Protected job created.");
           }}
         />
-      ) : (
+          )}
+          {user && activeJobId ? (
         <main className="main-pad">
           {bundleError && <ErrorBanner message={bundleError} onRetry={() => refreshBundle(activeJobId)} />}
           {bundleLoading && !bundle ? (
@@ -498,8 +503,10 @@ export function App() {
                 );
               })()}
             </>
-          ) : null}
+            ) : null}
         </main>
+          ) : null}
+        </>
       )}
 
       {toast && (

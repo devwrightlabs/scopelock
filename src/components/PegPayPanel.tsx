@@ -26,14 +26,13 @@ interface PegPayPanelProps {
 
 function MiniQrSvg({ payload }: { payload: string }) {
   const cells = buildQrCells(payload, 15);
+  const path = cells
+    .flatMap((row, r) => row.flatMap((on, c) => (on ? ["M" + c + " " + r + "h1v1h-1z"] : [])))
+    .join("");
   return (
     <svg width="88" height="88" viewBox="0 0 15 15" aria-label="Direct Pi payment QR">
       <rect width="15" height="15" fill="#ffffff" />
-      {cells.map((row, r) =>
-        row.map((on, c) =>
-          on ? <rect key={r + "-" + c} x={c} y={r} width="1" height="1" fill="#0f172a" /> : null
-        )
-      )}
+      <path d={path} fill="#0f172a" />
     </svg>
   );
 }
