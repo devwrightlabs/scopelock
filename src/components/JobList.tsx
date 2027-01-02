@@ -194,7 +194,7 @@ export function JobList({
       {error && !signedOut && <ErrorBanner message={error} onRetry={onRetry} />}
 
       <div className="loading-slot" hidden={!loading || signedOut}><LoadingSkeleton lines={3} /></div>
-      {!loading && !signedOut && jobs.length === 0 && (
+      {!loading && !error && !signedOut && jobs.length === 0 && (
         <EmptyState
           title="No repair jobs yet"
           description="Create your first Home or Auto repair job to compare 2-5 quotes side by side and catch hidden add-ons before you sign."

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Job, JobBundle, JobCategory, JobDomain, User } from "../shared/types.ts";
 import { detectScopeDrift } from "../shared/driftDetector.ts";
-import { api, clearLocalSession } from "./lib/api.ts";
+import { adoptRemoteSignIn, api, applyRemoteSignOut, clearLocalSession, recheckSession, syncSignedOutFromOtherTabs } from "./lib/api.ts";
+import { startSessionSync } from "./lib/sessionSync.ts";
 import { clearJobBundle } from "./lib/clearJobBundle.ts";
 import { authenticateWithPiSdk, initPiSdk, isPiBrowserEnvironment } from "./lib/pi.ts";
 import { ScopeLockLogo } from "./components/Logo.tsx";
@@ -36,7 +37,7 @@ export function App() {
   const [localSandboxAuth, setLocalSandboxAuth] = useState(false);
   const [piUsdRate, setPiUsdRate] = useState<number>(0);
   const [signingIn, setSigningIn] = useState(false);
-  const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying" | "failed">("none");
+  const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying">("none");
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsLoading, setJobsLoading] = useState(true);
@@ -85,9 +86,9 @@ export function App() {
     try {
       const res = await api.listJobs();
       if (request === jobsRequest.current) setJobs(res.jobs);
-    } catch (e) {
+    } catch {
       if (request === jobsRequest.current) {
-        setJobsError((e instanceof Error ? e.message : "Could not load your jobs.") + " Your previously saved data is safe.");
+        setJobsError("Could not load your jobs. Your previously saved data is safe.");
       }
     } finally {
       if (request === jobsRequest.current) setJobsLoading(false);
@@ -105,9 +106,9 @@ export function App() {
     try {
       const b = await api.getJobBundle(jobId);
       if (request === bundleRequest.current) setBundle(b);
-    } catch (e) {
+    } catch {
       if (request === bundleRequest.current) {
-        setBundleError((e instanceof Error ? e.message : "Could not load this job.") + " Your previously saved data is safe.");
+        setBundleError("Could not load this job. Your previously saved data is safe.");
       }
     } finally {
       if (request === bundleRequest.current) setBundleLoading(false);
@@ -199,9 +200,85 @@ export function App() {
       await api.retryLogout();
       setLogoutNotice("none");
     } catch {
-      setLogoutNotice("failed");
+      setLogoutNotice("retry");
     }
   };
+
+  const clearSignedInState = useCallback(() => {
+    bundleRequest.current++;
+    jobsRequest.current++;
+    document.querySelectorAll<HTMLInputElement>('.app-shell input[type="file"]').forEach((input) => {
+      input.value = "";
+    });
+    clearToast();
+    resetActions();
+    setUser(null);
+    setJobsLoading(true);
+    setActiveJobId(null);
+    setBundle((previous) => previous ? clearJobBundle(previous) : null);
+    setBundleLoading(false);
+    setBundleError(null);
+    setJobs([]);
+    setJobsError(null);
+    setLatestShareUrl(null);
+    setToast(null);
+  }, [resetActions, clearToast]);
+
+  const userId = user?.id ?? null;
+  useEffect(() => {
+    let cancelled = false;
+    const showSignedOut = () => {
+      if (cancelled) return;
+      clearSignedInState();
+    };
+    const recheck = async () => {
+      if (syncSignedOutFromOtherTabs()) {
+        showSignedOut();
+        return;
+      }
+      adoptRemoteSignIn();
+      try {
+        const sessionUser = await recheckSession();
+        if (cancelled) return;
+        if (!sessionUser) {
+          if (userId) showSignedOut();
+          return;
+        }
+        if (sessionUser.id !== userId) {
+          bundleRequest.current++;
+          jobsRequest.current++;
+          document.querySelectorAll<HTMLInputElement>('.app-shell input[type="file"]').forEach((input) => {
+            input.value = "";
+          });
+          resetActions();
+          setActiveJobId(null);
+          setBundle((previous) => previous ? clearJobBundle(previous) : null);
+          setBundleError(null);
+          setJobs([]);
+          setJobsError(null);
+          setLatestShareUrl(null);
+          setLogoutNotice("none");
+        }
+        setUser(sessionUser);
+      } catch {
+        // A failed recheck leaves the current screen unchanged.
+      }
+    };
+    return startSessionSync(
+      (change) => {
+        if (change === "signed-out") {
+          applyRemoteSignOut();
+          showSignedOut();
+          return;
+        }
+        adoptRemoteSignIn(true);
+        void recheck();
+      },
+      () => {
+        void recheck();
+      }
+    );
+  }, [clearSignedInState, resetActions, userId]);
 
   const openSharePath = (sharePath: string) => {
     resetActions();
@@ -273,12 +350,9 @@ export function App() {
           <div style={{ margin: "16px 16px 0" }}>
             <div className="alert alert-medium" role="alert" data-testid="logout-notice">
               <span style={{ fontSize: 13 }}>
-                {logoutNotice === "failed"
-                  ? "You're signed out on this device. We couldn't reach the server to end the session everywhere."
-                  : "You're signed out on this device. We couldn't reach the server to end the session everywhere. Retry."}
+                You're signed out on this device. We couldn't reach the server to end the session everywhere. Retry.
               </span>
-              {logoutNotice !== "failed" && (
-                <div>
+              <div>
                   <button
                     type="button"
                     className="btn btn-secondary"
@@ -287,8 +361,7 @@ export function App() {
                   >
                     {logoutNotice === "retrying" ? "Retrying..." : "Retry"}
                   </button>
-                </div>
-                )}
+              </div>
             </div>
           </div>
           )}
@@ -346,6 +419,8 @@ export function App() {
             <LoadingSkeleton lines={5} />
           ) : bundle ? (
             <>
+              {bundleLoading && !bundleError && <LoadingSkeleton lines={5} />}
+              <div className="job-detail-content" hidden={bundleLoading || Boolean(bundleError)}>
               <div className="card stack" style={{ gap: 6, padding: "12px 14px" }}>
                 <div className="row-between">
                   <h1 className="h2" style={{ margin: 0 }}>{bundle.job.title}</h1>
@@ -558,6 +633,7 @@ export function App() {
               })(tab)}
                 </div>
               ))}
+              </div>
             </>
             ) : null}
         </main>

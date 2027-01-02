@@ -6,7 +6,8 @@
   display: none !important;
 }
 
-.loading-slot {
+.loading-slot,
+.job-detail-content {
   display: contents;
 }
 

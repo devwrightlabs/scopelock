@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { verifyWriteErrors } from "./write-errors.mjs";
 import { verifyDomReuse } from "./dom-reuse.mjs";
+import { verifySessionAndReads } from "./session-errors.mjs";
 
 const PORT = Number(process.env.E2E_PORT || 8788);
 const BASE_URL = "http://127.0.0.1:" + PORT;
@@ -199,6 +200,8 @@ try {
   // do not affect the console-error assertions for the normal user flow.
   console.log("Checking failed writes and retries...");
   await verifyWriteErrors(browser, BASE_URL, process.env.E2E_WRITE_ERROR_SCREENSHOT);
+  console.log("Checking cross-tab sign-out, blocked-storage reload, logout retries, and failed reads...");
+  await verifySessionAndReads(browser, BASE_URL, process.env.E2E_SESSION_SCREENSHOTS || path.join(SHOT_DIR, "session"));
 
   await verifyDomReuse(browser, BASE_URL, SHOT_DIR);
 
