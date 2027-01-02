@@ -1,3 +1,4 @@
+import { useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { Job, Quote, ScopeDefinition, ScopeVersionRecord } from "../../shared/types.ts";
 import { buildNegotiationScript, detectPartsMarkupOutliers } from "../../shared/quoteParser.ts";
@@ -28,6 +29,7 @@ export function ScopeKit({
   onSignScope,
   onNotify,
 }: ScopeKitProps) {
+  const actions = useActions();
   const winningQuote = quotes.find((q) => q.id === job.winningQuoteId) || quotes[0];
   const outliers = detectPartsMarkupOutliers(quotes);
 
@@ -104,8 +106,6 @@ export function ScopeKit({
       };
       await onUpdateScope(next);
       onNotify("Saved Scope v" + (job.scopeVersion + 1) + " with fresh SHA-256 hash.");
-    } catch {
-      // The parent shows the error (for example, the scope changed since this page was loaded).
     } finally {
       setBusy(false);
     }
@@ -188,19 +188,19 @@ export function ScopeKit({
             <button
               type="button"
               className={"btn " + (winningQuote.licensePhotoUrl ? "btn-success" : "btn-secondary")}
-              onClick={() => handleCredPhoto("licensePhotoUrl")}
+              onClick={actions.bind("license-photo", "Could not save the license photo.", () => handleCredPhoto("licensePhotoUrl"))}
             >
               {winningQuote.licensePhotoUrl ? "License Photo OK" : "+ Attach License Photo"}
             </button>
             <button
               type="button"
               className={"btn " + (winningQuote.insurancePhotoUrl ? "btn-success" : "btn-secondary")}
-              onClick={() => handleCredPhoto("insurancePhotoUrl")}
+              onClick={actions.bind("insurance-photo", "Could not save the insurance photo.", () => handleCredPhoto("insurancePhotoUrl"))}
             >
               {winningQuote.insurancePhotoUrl ? "COI Photo OK" : "+ Attach Insurance COI"}
             </button>
           </div>
-          <button type="button" className="btn btn-secondary" onClick={handleSaveCredentials} disabled={busy}>
+          <button type="button" className="btn btn-secondary" onClick={actions.bind("save-credentials", "Could not save the verification details.", handleSaveCredentials)} disabled={busy}>
             Save Verification Details
           </button>
         </div>
@@ -278,7 +278,7 @@ export function ScopeKit({
         <button
           type="button"
           className="btn btn-secondary btn-full"
-          onClick={handleSaveScopeVersion}
+          onClick={actions.bind("save-scope", "Could not save the scope.", handleSaveScopeVersion)}
           disabled={busy}
           data-testid="save-scope-version-btn"
         >
@@ -310,7 +310,7 @@ export function ScopeKit({
               <button
                 type="button"
                 className="btn btn-primary"
-                onClick={() => onSignScope("owner", ownerSigner)}
+                onClick={actions.bind("sign-owner", "Could not sign the scope.", () => onSignScope("owner", ownerSigner))}
                 disabled={!ownerSigner.trim()}
                 data-testid="owner-sign-scope-btn"
               >
@@ -338,7 +338,7 @@ export function ScopeKit({
               <button
                 type="button"
                 className="btn btn-secondary"
-                onClick={() => onSignScope("contractor", contractorSigner)}
+                onClick={actions.bind("sign-contractor", "Could not sign the scope.", () => onSignScope("contractor", contractorSigner))}
                 disabled={!contractorSigner.trim()}
                 data-testid="contractor-sign-scope-btn"
               >
@@ -356,7 +356,7 @@ export function ScopeKit({
         <button
           type="button"
           className="btn btn-primary btn-full"
-          onClick={handleExportPdf}
+          onClick={actions.bind("export-scope", "Could not export the scope PDF.", handleExportPdf)}
           disabled={busy}
           data-testid="export-scope-pdf-btn"
         >

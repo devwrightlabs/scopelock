@@ -1,3 +1,4 @@
+import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { Job, Milestone, Quote, User } from "../../shared/types.ts";
 import {
@@ -48,6 +49,7 @@ export function PegPayPanel({
   onConfirmMilestone,
   onNotify,
 }: PegPayPanelProps) {
+  const actions = useActions();
   const validRate = isValidPiUsdRate(piUsdRate) ? piUsdRate : null;
   const [msTitle, setMsTitle] = useState("Final Walk-Through Release");
   const [msAmount, setMsAmount] = useState(String(winningQuote?.totalAmount || 500));
@@ -134,7 +136,7 @@ export function PegPayPanel({
                     type="button"
                     className={"btn " + (isUnlocked ? "btn-success" : "btn-primary") + " btn-full"}
                     disabled={busy || isUnlocked}
-                    onClick={() => handleUnlock(offer.id as "project_shield" | "pro_contractor")}
+                    onClick={actions.bind("unlock-" + offer.id, "Could not unlock this offer.", () => handleUnlock(offer.id as "project_shield" | "pro_contractor"))}
                     data-testid={"unlock-" + offer.id + "-btn"}
                   >
                     {isUnlocked ? "Unlocked" : "Unlock with Pi (" + formatPiEstimate(offer.usdPrice, validRate) + ")"}
@@ -161,7 +163,7 @@ export function PegPayPanel({
           ScopeLock never holds funds or routes peer-to-peer money through a platform wallet. Send Pi directly to your contractor&apos;s handle and log the receipt below.
         </div>
 
-        <form className="stack" onSubmit={handleCreateMilestone}>
+        <form className="stack" onSubmit={actions.submit("create-milestone", "Could not create the payment milestone.", handleCreateMilestone)}>
           <div className="field">
             <label htmlFor="ms-title">Milestone / Change-Order Label</label>
             <input id="ms-title" className="input" value={msTitle} onChange={(e) => setMsTitle(e.target.value)} placeholder="e.g., Completion Milestone" />
@@ -229,7 +231,7 @@ export function PegPayPanel({
                   <button
                     type="button"
                     className="btn btn-success"
-                    onClick={() => onConfirmMilestone(m.id, txInputs[m.id] || "direct-pi-receipt")}
+                    onClick={actions.bind("confirm-milestone-" + m.id, "Could not save the payment receipt.", () => onConfirmMilestone(m.id, txInputs[m.id] || "direct-pi-receipt"))}
                     data-testid="confirm-milestone-btn"
                   >
                     Mark Paid

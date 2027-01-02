@@ -1,3 +1,4 @@
+import { ActionErrors, useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { ChangeOrder, Job, Quote } from "../../shared/types.ts";
 import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
@@ -13,6 +14,7 @@ interface ContractorPortalProps {
 }
 
 export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }: ContractorPortalProps) {
+  const actions = useActions();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
@@ -47,7 +49,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
       setWinningQuote(res.winningQuote);
       setChangeOrders(res.changeOrders);
     } catch (e) {
-      setError((e as Error).message);
+      setError((e instanceof Error ? e.message : "Could not load the contractor portal.") + " Your previously saved data is safe.");
     } finally {
       setLoading(false);
     }
@@ -68,10 +70,14 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
       setJob(res.job);
       setNotice("Scope v" + res.job.scopeVersion + " co-signed and timestamped!");
     } catch (e) {
-      setError((e as Error).message);
       // Reload so the contractor reviews the latest scope if it changed since this page was opened.
-      const fresh = await api.getContractorPortal(token).catch(() => null);
-      if (fresh) setJob(fresh.job);
+      try {
+        const fresh = await api.getContractorPortal(token);
+        setJob(fresh.job);
+      } catch (refreshError) {
+        setError((refreshError instanceof Error ? refreshError.message : "Could not reload the scope.") + " Your previously saved data is safe.");
+      }
+      throw e;
     } finally {
       setSubmitting(false);
     }
@@ -98,8 +104,6 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
       setPriceDelta("");
       setPhotoDataUrl(null);
       setNotice(res.changeOrder.coNumber + " sent to owner for 1-tap approval before extra work starts.");
-    } catch (e2) {
-      setError((e2 as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -120,6 +124,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
         </button>
       </header>
 
+      <ActionErrors />
       <main className="main-pad">
         {loading && <LoadingSkeleton lines={4} />}
         {error && <ErrorBanner message={error} onRetry={load} />}
@@ -137,7 +142,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
             </div>
 
             {/* 15-Second Change Order Submission */}
-            <form className="card stack" onSubmit={handleSubmitCO} data-testid="contractor-co-form">
+            <form className="card stack" onSubmit={actions.submit("contractor-change-order", "Could not send the change order.", handleSubmitCO)} data-testid="contractor-co-form">
               <div className="h2" style={{ margin: 0 }}>Propose 15-Second Change Order</div>
               <div className="tiny">Log extra work with a photo &amp; fixed price before starting so you get paid cleanly.</div>
 
@@ -194,10 +199,10 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
                   type="file"
                   accept="image/*"
                   className="input"
-                  onChange={async (e) => {
+                  onChange={actions.bind("contractor-photo", "Could not read the photo.", async (e: React.ChangeEvent<HTMLInputElement>) => {
                     const f = e.target.files?.[0];
                     if (f) setPhotoDataUrl(await readFileAsDataUrl(f));
-                  }}
+                  })}
                 />
               </div>
               <button
@@ -225,7 +230,7 @@ export function ContractorPortal({ token, piUsdRate: initialRate, onBackToApp }:
                 <strong>Excluded:</strong> {job.scope.excluded.join(" • ")}
               </div>
               {!job.contractorSignedName && (
-                <button type="button" className="btn btn-success btn-full" onClick={handleCoSign} disabled={submitting}>
+                <button type="button" className="btn btn-success btn-full" onClick={actions.bind("contractor-sign", "Could not sign the scope.", handleCoSign)} disabled={submitting}>
                   Co-Sign Scope of Work v{job.scopeVersion}
                 </button>
               )}

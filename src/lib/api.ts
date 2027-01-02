@@ -1,4 +1,5 @@
 import { localStore } from "./storage.ts";
+import { ApiError } from "./actions.ts";
 import type {
   ChangeOrder,
   ContractorLink,
@@ -35,7 +36,7 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error || "Request failed (" + res.status + ")");
+    throw new ApiError(data.error || "Request failed (" + res.status + ")", res.status);
   }
   return data;
 }

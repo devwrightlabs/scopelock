@@ -1,3 +1,4 @@
+import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { Job, Quote } from "../../shared/types.ts";
 import { formatPiEstimate, piEstimateRateNotice } from "../../shared/currencyDisplay.ts";
@@ -35,6 +36,7 @@ export function QuoteXRay({
   onDeleteQuote,
   onGoToScope,
 }: QuoteXRayProps) {
+  const actions = useActions();
   const [showAdd, setShowAdd] = useState(quotes.length === 0);
   const [contractorName, setContractorName] = useState("");
   const [contractorPhone, setContractorPhone] = useState("");
@@ -50,12 +52,8 @@ export function QuoteXRay({
   const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    try {
-      const dataUrl = await readFileAsDataUrl(file);
-      setPhotoDataUrl(dataUrl);
-    } catch {
-      setErr("Could not read quote photo.");
-    }
+    const dataUrl = await readFileAsDataUrl(file);
+    setPhotoDataUrl(dataUrl);
   };
 
   const handleSave = async (e: React.FormEvent) => {
@@ -84,27 +82,27 @@ export function QuoteXRay({
       setRawText("");
       setPhotoDataUrl(null);
       setShowAdd(false);
-    } catch (e2) {
-      setErr((e2 as Error).message);
     } finally {
       setSaving(false);
     }
   };
 
-  const handleLoadSamples = async () => {
-    setSaving(true);
-    setErr(null);
-    try {
-      const samples = SAMPLE_QUOTES_BY_DOMAIN[job.domain];
-      for (const s of samples) {
-        await onAddQuote(s);
+  const createSampleLoader = () => {
+    const samples = SAMPLE_QUOTES_BY_DOMAIN[job.domain];
+    let next = 0;
+    return async () => {
+      setSaving(true);
+      setErr(null);
+      try {
+        while (next < samples.length) {
+          await onAddQuote(samples[next]);
+          next++;
+        }
+        setShowAdd(false);
+      } finally {
+        setSaving(false);
       }
-      setShowAdd(false);
-    } catch (e2) {
-      setErr((e2 as Error).message);
-    } finally {
-      setSaving(false);
-    }
+    };
   };
 
   return (
@@ -130,7 +128,7 @@ export function QuoteXRay({
           <button
             type="button"
             className="btn btn-secondary btn-full"
-            onClick={handleLoadSamples}
+            onClick={actions.resumable("sample-quotes", "Could not save the sample quotes.", createSampleLoader)}
             disabled={saving}
             data-testid="load-sample-quotes-btn"
           >
@@ -140,7 +138,7 @@ export function QuoteXRay({
       </div>
 
       {showAdd && (
-        <form className="card stack" onSubmit={handleSave} data-testid="add-quote-form">
+        <form className="card stack" onSubmit={actions.submit("save-quote", "Could not save the quote.", handleSave)} data-testid="add-quote-form">
           <div className="h3">Paste, Type, or Snap a Quote</div>
           <div className="field">
             <label htmlFor="q-name">Contractor / Shop Name</label>
@@ -190,7 +188,7 @@ export function QuoteXRay({
 
           <div className="field">
             <label htmlFor="q-photo">Or Attach Quote Photo (optional)</label>
-            <input id="q-photo" type="file" accept="image/*" className="input" onChange={handlePhotoUpload} />
+            <input id="q-photo" type="file" accept="image/*" className="input" onChange={actions.bind("quote-photo", "Could not read the quote photo.", handlePhotoUpload)} />
           </div>
 
           {livePreview && (
@@ -320,7 +318,7 @@ export function QuoteXRay({
                   {q.id === job.winningQuoteId ? (
                     <span className="badge badge-ok">Selected Bid</span>
                   ) : (
-                    <button type="button" className="btn btn-secondary" onClick={() => onSelectWinner(q.id)}>
+                    <button type="button" className="btn btn-secondary" onClick={actions.bind("select-winner-" + q.id, "Could not select the winning quote.", () => onSelectWinner(q.id))}>
                       Select Bid
                     </button>
                   )}
@@ -353,7 +351,7 @@ export function QuoteXRay({
                 <button
                   type="button"
                   className="btn btn-secondary"
-                  onClick={() => onDeleteQuote(q.id)}
+                  onClick={actions.bind("delete-quote-" + q.id, "Could not delete the quote.", () => onDeleteQuote(q.id))}
                   aria-label={"Remove quote from " + q.contractorName}
                 >
                   Remove

@@ -13,6 +13,8 @@ import { ProgressPunch } from "./components/ProgressPunch.tsx";
 import { PegPayPanel } from "./components/PegPayPanel.tsx";
 import { FinalPaymentWarranty } from "./components/FinalPaymentWarranty.tsx";
 import { ContractorPortal } from "./components/ContractorPortal.tsx";
+import { ActionErrors, useActions } from "./components/Actions.tsx";
+import { UserActionError } from "./lib/actions.ts";
 import { ErrorBanner, LoadingSkeleton } from "./components/UiStates.tsx";
 
 type JobTab = "xray" | "scope" | "shield" | "progress" | "protect" | "pegpay";
@@ -23,13 +25,14 @@ function parseContractorTokenFromUrl(): string | null {
 }
 
 export function App() {
+  const actions = useActions();
+  const resetActions = actions.reset;
   const [contractorToken, setContractorToken] = useState<string | null>(() => parseContractorTokenFromUrl());
   const [bootLoading, setBootLoading] = useState(true);
   const [user, setUser] = useState<User | null>(null);
   const [localSandboxAuth, setLocalSandboxAuth] = useState(false);
   const [piUsdRate, setPiUsdRate] = useState<number>(0);
   const [signingIn, setSigningIn] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
 
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
@@ -51,10 +54,13 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const onPop = () => setContractorToken(parseContractorTokenFromUrl());
+    const onPop = () => {
+      resetActions();
+      setContractorToken(parseContractorTokenFromUrl());
+    };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [resetActions]);
 
   const refreshJobs = useCallback(async () => {
     setJobsLoading(true);
@@ -63,7 +69,7 @@ export function App() {
       const res = await api.listJobs();
       setJobs(res.jobs);
     } catch (e) {
-      setJobsError((e as Error).message);
+      setJobsError((e instanceof Error ? e.message : "Could not load your jobs.") + " Your previously saved data is safe.");
     } finally {
       setJobsLoading(false);
     }
@@ -76,7 +82,7 @@ export function App() {
       const b = await api.getJobBundle(jobId);
       setBundle(b);
     } catch (e) {
-      setBundleError((e as Error).message);
+      setBundleError((e instanceof Error ? e.message : "Could not load this job.") + " Your previously saved data is safe.");
     } finally {
       setBundleLoading(false);
     }
@@ -116,7 +122,6 @@ export function App() {
 
   const handleSignInWithPi = async () => {
     setSigningIn(true);
-    setAuthError(null);
     try {
       if (isPiBrowserEnvironment()) {
         const accessToken = await authenticateWithPiSdk();
@@ -126,17 +131,16 @@ export function App() {
         const u = await api.signInSandboxDemo("pioneer_homeowner");
         setUser(u);
       } else {
-        throw new Error("Open ScopeLock inside Pi Browser to sign in with Pi.");
+        throw new UserActionError("Open ScopeLock inside Pi Browser to sign in with Pi.");
       }
-    } catch (e) {
-      setAuthError((e as Error).message);
     } finally {
       setSigningIn(false);
     }
   };
 
   const handleLogout = async () => {
-    await api.logout().catch(() => {});
+    await api.logout();
+    resetActions();
     setUser(null);
     setActiveJobId(null);
     setBundle(null);
@@ -144,11 +148,13 @@ export function App() {
   };
 
   const openSharePath = (sharePath: string) => {
+    resetActions();
     window.history.pushState({}, "", sharePath);
     setContractorToken(parseContractorTokenFromUrl());
   };
 
   const backFromContractorPortal = () => {
+    resetActions();
     window.history.pushState({}, "", "/");
     setContractorToken(null);
     if (activeJobId) {
@@ -178,6 +184,7 @@ export function App() {
                 type="button"
                 className="btn btn-ghost"
                 onClick={() => {
+                  resetActions();
                   setActiveJobId(null);
                   setBundle(null);
                   setLatestShareUrl(null);
@@ -186,12 +193,13 @@ export function App() {
                 All Jobs
               </button>
             )}
-            <button type="button" className="btn btn-ghost" onClick={handleLogout}>
+            <button type="button" className="btn btn-ghost" onClick={actions.bind("sign-out", "Could not sign out.", handleLogout)}>
               Sign Out
             </button>
           </div>
         )}
       </header>
+      <ActionErrors />
 
       {bootLoading ? (
         <div className="main-pad">
@@ -200,10 +208,8 @@ export function App() {
       ) : !user ? (
         <Homepage
           signingIn={signingIn}
-          authError={authError}
           localSandboxAuth={localSandboxAuth}
-          onSignInWithPi={handleSignInWithPi}
-          onRetryClearError={() => setAuthError(null)}
+          onSignInWithPi={actions.bind("sign-in", "Could not sign in.", handleSignInWithPi)}
         />
       ) : !activeJobId ? (
         <JobList
@@ -212,6 +218,7 @@ export function App() {
           error={jobsError}
           onRetry={refreshJobs}
           onSelectJob={(id) => {
+            resetActions();
             setActiveJobId(id);
             setActiveTab("xray");
             setLatestShareUrl(null);
@@ -326,7 +333,6 @@ export function App() {
                           });
                         } catch (e) {
                           await refreshBundle(bundle.job.id);
-                          notify((e as Error).message);
                           throw e;
                         }
                         await refreshBundle(bundle.job.id);
@@ -339,8 +345,7 @@ export function App() {
                           });
                         } catch (e) {
                           await refreshBundle(bundle.job.id);
-                          notify((e as Error).message);
-                          return;
+                          throw e;
                         }
                         await refreshBundle(bundle.job.id);
                         notify(role === "owner" ? "Owner signature recorded." : "Contractor signature recorded.");
@@ -384,8 +389,7 @@ export function App() {
                           await api.decideChangeOrder(bundle.job.id, coId, decision, note);
                         } catch (e) {
                           await refreshBundle(bundle.job.id);
-                          notify(e instanceof Error ? e.message : "Could not save the change-order decision.");
-                          return;
+                          throw e;
                         }
                         await refreshBundle(bundle.job.id);
                         notify("Change order " + decision + ".");
