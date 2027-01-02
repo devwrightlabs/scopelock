@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Job, JobBundle, JobCategory, JobDomain, JobListItem, User } from "../shared/types.ts";
 import { detectScopeDrift } from "../shared/driftDetector.ts";
 import { adoptRemoteSignIn, api, applyRemoteSignOut, clearLocalSession, recheckSession, syncSignedOutFromOtherTabs } from "./lib/api.ts";
 import { startSessionSync } from "./lib/sessionSync.ts";
+import { clearJobBundle } from "./lib/clearJobBundle.ts";
 import { authenticateWithPiSdk, initPiSdk, isPiBrowserEnvironment } from "./lib/pi.ts";
 import { ScopeLockLogo } from "./components/Logo.tsx";
 import { Homepage } from "./components/Homepage.tsx";
@@ -19,6 +20,8 @@ import { UserActionError } from "./lib/actions.ts";
 import { ErrorBanner, LoadingSkeleton } from "./components/UiStates.tsx";
 
 type JobTab = "xray" | "scope" | "shield" | "progress" | "protect" | "pegpay";
+
+const SIGNED_OUT_USER: User = { id: "", piUid: "", username: "", tier: "free", createdAt: "" };
 
 function parseContractorTokenFromUrl(): string | null {
   const m = window.location.pathname.match(/^\/c\/([a-f0-9]{16,96})$/i);
@@ -37,7 +40,7 @@ export function App() {
   const [logoutNotice, setLogoutNotice] = useState<"none" | "retry" | "retrying">("none");
 
   const [jobs, setJobs] = useState<JobListItem[]>([]);
-  const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsLoading, setJobsLoading] = useState(true);
   const [jobsError, setJobsError] = useState<string | null>(null);
 
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
@@ -47,13 +50,24 @@ export function App() {
   const [activeTab, setActiveTab] = useState<JobTab>("xray");
   const [latestShareUrl, setLatestShareUrl] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [jobListUsed, setJobListUsed] = useState(false);
+  const toastTimer = useRef<number | null>(null);
+  if (user && !jobListUsed) setJobListUsed(true);
+
+  const clearToast = useCallback(() => {
+    if (toastTimer.current !== null) window.clearTimeout(toastTimer.current);
+    toastTimer.current = null;
+  }, []);
+  useEffect(() => clearToast, [clearToast]);
 
   const notify = useCallback((msg: string) => {
+    clearToast();
     setToast(msg);
-    window.setTimeout(() => {
-      setToast((cur) => (cur === msg ? null : cur));
+    toastTimer.current = window.setTimeout(() => {
+      toastTimer.current = null;
+      setToast(null);
     }, 3200);
-  }, []);
+  }, [clearToast]);
 
   useEffect(() => {
     const onPop = () => {
@@ -64,29 +78,40 @@ export function App() {
     return () => window.removeEventListener("popstate", onPop);
   }, [resetActions]);
 
+  const jobsRequest = useRef(0);
   const refreshJobs = useCallback(async () => {
+    const request = ++jobsRequest.current;
     setJobsLoading(true);
     setJobsError(null);
     try {
       const res = await api.listJobs();
-      setJobs(res.jobs);
+      if (request === jobsRequest.current) setJobs(res.jobs);
     } catch {
-      setJobsError("Could not load your jobs. Your previously saved data is safe.");
+      if (request === jobsRequest.current) {
+        setJobsError("Could not load your jobs. Your previously saved data is safe.");
+      }
     } finally {
-      setJobsLoading(false);
+      if (request === jobsRequest.current) setJobsLoading(false);
     }
   }, []);
 
+  const [visitedTabs, setVisitedTabs] = useState<JobTab[]>(["xray"]);
+  if (!visitedTabs.includes(activeTab)) setVisitedTabs([...visitedTabs, activeTab]);
+  const bundleRequest = useRef(0);
+
   const refreshBundle = useCallback(async (jobId: string) => {
+    const request = ++bundleRequest.current;
     setBundleLoading(true);
     setBundleError(null);
     try {
       const b = await api.getJobBundle(jobId);
-      setBundle(b);
+      if (request === bundleRequest.current) setBundle(b);
     } catch {
-      setBundleError("Could not load this job. Your previously saved data is safe.");
+      if (request === bundleRequest.current) {
+        setBundleError("Could not load this job. Your previously saved data is safe.");
+      }
     } finally {
-      setBundleLoading(false);
+      if (request === bundleRequest.current) setBundleLoading(false);
     }
   }, []);
 
@@ -135,6 +160,7 @@ export function App() {
         throw new UserActionError("Open ScopeLock inside Pi Browser to sign in with Pi.");
       }
       setLogoutNotice("none");
+      setJobsLoading(true);
       setUser(signedInUser);
     } finally {
       setSigningIn(false);
@@ -142,13 +168,23 @@ export function App() {
   };
 
   const handleLogout = async () => {
+    bundleRequest.current++;
+    jobsRequest.current++;
+    setJobsError(null);
     clearLocalSession();
     resetActions();
     setUser(null);
+    setJobsLoading(true);
     setActiveJobId(null);
-    setBundle(null);
+    document.querySelectorAll<HTMLInputElement>('.app-shell input[type="file"]').forEach((input) => {
+      input.value = "";
+    });
+    setBundle((previous) => previous ? clearJobBundle(previous) : null);
     setJobs([]);
     setLatestShareUrl(null);
+    setBundleLoading(false);
+    setBundleError(null);
+    clearToast();
     setToast(null);
     setLogoutNotice("none");
     try {
@@ -169,16 +205,24 @@ export function App() {
   };
 
   const clearSignedInState = useCallback(() => {
+    bundleRequest.current++;
+    jobsRequest.current++;
+    document.querySelectorAll<HTMLInputElement>('.app-shell input[type="file"]').forEach((input) => {
+      input.value = "";
+    });
+    clearToast();
     resetActions();
     setUser(null);
+    setJobsLoading(true);
     setActiveJobId(null);
-    setBundle(null);
+    setBundle((previous) => previous ? clearJobBundle(previous) : null);
+    setBundleLoading(false);
     setBundleError(null);
     setJobs([]);
     setJobsError(null);
     setLatestShareUrl(null);
     setToast(null);
-  }, [resetActions]);
+  }, [resetActions, clearToast]);
 
   const userId = user?.id ?? null;
   useEffect(() => {
@@ -201,9 +245,14 @@ export function App() {
           return;
         }
         if (sessionUser.id !== userId) {
+          bundleRequest.current++;
+          jobsRequest.current++;
+          document.querySelectorAll<HTMLInputElement>('.app-shell input[type="file"]').forEach((input) => {
+            input.value = "";
+          });
           resetActions();
           setActiveJobId(null);
-          setBundle(null);
+          setBundle((previous) => previous ? clearJobBundle(previous) : null);
           setBundleError(null);
           setJobs([]);
           setJobsError(null);
@@ -246,6 +295,12 @@ export function App() {
     }
   };
 
+  // Retained views are hidden instead of unmounted; do not leave keyboard focus inside them.
+  useLayoutEffect(() => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && focused.closest("[hidden]")) focused.blur();
+  });
+
   // Zero-login Contractor Portal View
   if (contractorToken) {
     return <ContractorPortal token={contractorToken} piUsdRate={piUsdRate > 0 ? piUsdRate : null} onBackToApp={backFromContractorPortal} />;
@@ -261,28 +316,28 @@ export function App() {
             <span className="brand-sub">{user ? "@" + user.username : "Home & Auto Job Shield"}</span>
           </div>
         </div>
-        {user && (
-          <div className="row" style={{ gap: 8 }}>
-            {activeJobId && (
+          <div className="row" style={{ gap: 8 }} hidden={!user}>
               <button
+                hidden={!activeJobId}
                 type="button"
                 className="btn btn-ghost"
                 onClick={() => {
                   resetActions();
+                  bundleRequest.current++;
                   setActiveJobId(null);
-                  setBundle(null);
+                  setBundleLoading(false);
+                  setBundleError(null);
                   setLatestShareUrl(null);
                   void refreshJobs();
                 }}
               >
                 All Jobs
               </button>
-            )}
+
             <button type="button" className="btn btn-ghost" onClick={handleLogout}>
               Sign Out
             </button>
           </div>
-        )}
       </header>
       <ActionErrors />
 
@@ -290,9 +345,9 @@ export function App() {
         <div className="main-pad">
           <LoadingSkeleton lines={4} />
         </div>
-      ) : !user ? (
+      ) : (
         <>
-        {logoutNotice !== "none" && (
+        {!user && logoutNotice !== "none" && (
           <div style={{ margin: "16px 16px 0" }}>
             <div className="alert alert-medium" role="alert" data-testid="logout-notice">
               <span style={{ fontSize: 13 }}>
@@ -310,17 +365,20 @@ export function App() {
               </div>
             </div>
           </div>
-        )}
+          )}
+        <main>
         <Homepage
+          hidden={Boolean(user)}
           signingIn={signingIn}
           localSandboxAuth={localSandboxAuth}
           onSignInWithPi={actions.bind("sign-in", "Could not sign in.", handleSignInWithPi)}
         />
-        </>
-      ) : !activeJobId ? (
+          {(user || jobListUsed) && (
         <JobList
-          jobs={jobs}
-          piUsdRate={piUsdRate > 0 ? piUsdRate : null}
+          signedOut={!user}
+          hidden={!user || Boolean(activeJobId)}
+          jobs={user ? jobs : []}
+           piUsdRate={piUsdRate > 0 ? piUsdRate : null}
           loading={jobsLoading}
           error={jobsError}
           onRetry={refreshJobs}
@@ -337,6 +395,7 @@ export function App() {
             propertyOrVehicle: string;
           }) => {
             const res = await api.createJob(payload);
+            bundleRequest.current++;
             setJobs((prev) => [{ ...res.job, priceUsd: null }, ...prev]);
             setActiveJobId(res.job.id);
             setBundle(res.bundle);
@@ -344,14 +403,27 @@ export function App() {
             notify("Protected job created.");
           }}
         />
-      ) : (
-        <main className="main-pad">
-          {bundleLoading ? (
+          )}
+          {jobListUsed && (
+            <div className="main-pad" hidden={!(user && activeJobId && bundle && bundle.job.id !== activeJobId)}>
+              {user && activeJobId && bundleError ? (
+                <ErrorBanner message={bundleError} onRetry={() => activeJobId && refreshBundle(activeJobId)} />
+              ) : (
+                <LoadingSkeleton lines={5} />
+              )}
+            </div>
+          )}
+          {(user || bundle) && (activeJobId || bundle) ? (
+        <div className="main-pad" data-testid="job-detail" inert={!user} hidden={!user || !activeJobId || Boolean(bundle && bundle.job.id !== activeJobId)}>
+          {bundleError && activeJobId && (!bundle || bundle.job.id === activeJobId) && (
+            <ErrorBanner message={bundleError} onRetry={() => activeJobId && refreshBundle(activeJobId)} />
+          )}
+          {bundleLoading && !bundle ? (
             <LoadingSkeleton lines={5} />
-          ) : bundleError ? (
-            <ErrorBanner message={bundleError} onRetry={() => refreshBundle(activeJobId)} />
           ) : bundle ? (
             <>
+              {bundleLoading && !bundleError && <LoadingSkeleton lines={5} />}
+              <div className="job-detail-content" hidden={bundleLoading || Boolean(bundleError)}>
               <div className="card stack" style={{ gap: 8, padding: "16px 16px" }}>
                 <div className="row-between">
                   <h1 className="h2" style={{ margin: 0 }}>{bundle.job.title}</h1>
@@ -386,7 +458,9 @@ export function App() {
                 ))}
               </nav>
 
-              {(() => {
+              {visitedTabs.map((tab) => (
+                <div key={tab} hidden={activeTab !== tab}>
+                {((activeTab: JobTab) => {
                 const winningQuote =
                   bundle.quotes.find((q) => q.id === bundle.job.winningQuoteId) || bundle.quotes[0];
                 const driftAlerts = detectScopeDrift(
@@ -427,7 +501,7 @@ export function App() {
                       job={bundle.job}
                       quotes={bundle.quotes}
                       scopeVersions={bundle.scopeVersions}
-                      ownerUsername={user.username}
+                      ownerUsername={user?.username ?? ""}
                       piUsdRate={piUsdRate > 0 ? piUsdRate : null}
                       onUpdateQuote={async (qid, patch) => {
                         await api.updateQuote(bundle.job.id, qid, patch);
@@ -536,7 +610,7 @@ export function App() {
 
                 return (
                   <PegPayPanel
-                    user={user}
+                    user={user ?? SIGNED_OUT_USER}
                     job={bundle.job}
                     bundle={bundle}
                     winningQuote={winningQuote}
@@ -560,17 +634,21 @@ export function App() {
                     onNotify={notify}
                   />
                 );
-              })()}
+              })(tab)}
+                </div>
+              ))}
+              </div>
             </>
+            ) : null}
+        </div>
           ) : null}
         </main>
+        </>
       )}
 
-      {toast && (
-        <div className="toast" role="status" aria-live="polite">
-          {toast}
-        </div>
-      )}
+      <div className="toast" role="status" aria-live="polite" hidden={!toast}>
+        {toast || ""}
+      </div>
     </div>
   );
 }

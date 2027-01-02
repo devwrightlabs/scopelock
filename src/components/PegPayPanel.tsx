@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { StickyCta } from "./StickyCta.tsx";
 import { ActionErrors, useActions } from "./Actions.tsx";
 import { FinalPaymentRequest } from "./FinalPaymentRequest.tsx";
@@ -31,14 +32,13 @@ interface PegPayPanelProps {
 
 function MiniQrSvg({ payload }: { payload: string }) {
   const cells = buildQrCells(payload, 15);
+  const path = cells
+    .flatMap((row, r) => row.flatMap((on, c) => (on ? ["M" + c + " " + r + "h1v1h-1z"] : [])))
+    .join("");
   return (
     <svg width="88" height="88" viewBox="0 0 15 15" aria-label="Direct Pi payment QR">
       <rect width="15" height="15" fill="#ffffff" />
-      {cells.map((row, r) =>
-        row.map((on, c) =>
-          on ? <rect key={r + "-" + c} x={c} y={r} width="1" height="1" fill="#0f172a" /> : null
-        )
-      )}
+      <path d={path} fill="#0f172a" />
     </svg>
   );
 }
@@ -57,12 +57,12 @@ export function PegPayPanel({
 }: PegPayPanelProps) {
   const actions = useActions();
   const validRate = isValidPiUsdRate(piUsdRate) ? piUsdRate : null;
-  const [msTitle, setMsTitle] = useState("Final Walk-Through Release");
-  const [msAmount, setMsAmount] = useState(String(winningQuote?.totalAmount || 500));
-  const [msHandle, setMsHandle] = useState(winningQuote?.contractorPiUsername || "harborline_mech");
-  const [txInputs, setTxInputs] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [confirmOfferId, setConfirmOfferId] = useState<"project_shield" | "pro_contractor" | null>(null);
+  const [msTitle, setMsTitle] = useJobState(job.id, "Final Walk-Through Release");
+  const [msAmount, setMsAmount] = useJobState(job.id, String(winningQuote?.totalAmount || 500));
+  const [msHandle, setMsHandle] = useJobState(job.id, winningQuote?.contractorPiUsername || "harborline_mech");
+  const [txInputs, setTxInputs] = useJobState<Record<string, string>>(job.id, {});
+  const [busy, setBusy] = useJobState(job.id, false);
+  const [confirmOfferId, setConfirmOfferId] = useJobState<"project_shield" | "pro_contractor" | null>(job.id, null);
   const confirmButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -277,7 +277,7 @@ export function PegPayPanel({
           </div>
         )}
 
-        {milestones.map((m) => {
+        {milestones.map((m, idx) => {
           const selected = milestonePaymentPi(winningQuote, bundle.changeOrders, m, validRate);
           const card = selected.pi !== null
             ? buildDirectPaymentRequestCard({
@@ -293,7 +293,7 @@ export function PegPayPanel({
             : formatPiEstimate(m.amountUsd, validRate, { withEstimateTag: true });
           return (
             <div
-              key={m.id}
+              key={idx}
               style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 16, background: "#f8fafc" }}
               className="stack"
               data-testid={"milestone-card-" + m.id}

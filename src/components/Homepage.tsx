@@ -5,15 +5,17 @@ interface HomepageProps {
   signingIn: boolean;
   localSandboxAuth: boolean;
   onSignInWithPi: () => void;
+  hidden?: boolean;
 }
 
 export function Homepage({
   signingIn,
   localSandboxAuth,
   onSignInWithPi,
+  hidden = false,
 }: HomepageProps) {
   return (
-    <main className="main-pad" style={{ paddingTop: 16 }}>
+    <div hidden={hidden} className="main-pad" style={{ paddingTop: 16 }}>
       <section className="card-dark stack" style={{ gap: 16 }}>
         <div className="row" style={{ gap: 16 }}>
           <ScopeLockLogo size={44} />
@@ -93,6 +95,6 @@ export function Homepage({
           {signingIn ? "Signing in with Pi..." : "Sign in with Pi"}
         </button>
       </StickyCta>
-    </main>
+    </div>
   );
 }

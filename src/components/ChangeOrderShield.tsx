@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { StickyCta } from "./StickyCta.tsx";
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
@@ -63,14 +64,14 @@ export function ChangeOrderShield({
   // Summary amount uses only the recorded winning quote, never the first quote as a fallback.
   const totals = computeLockedTotal(recordedWinningQuote, changeOrders);
   const totalSummaryLabel = projectTotalSummaryLabel(scopeLocked, Boolean(recordedWinningQuote));
-  const [linkLabel, setLinkLabel] = useState(winningQuote?.contractorName || "Contractor");
-  const [showDraft, setShowDraft] = useState(false);
-  const [desc, setDesc] = useState("");
-  const [reason, setReason] = useState("");
-  const [delta, setDelta] = useState("");
-  const [timeDelta, setTimeDelta] = useState("+1 day");
-  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [linkLabel, setLinkLabel] = useJobState(job.id, winningQuote?.contractorName || "Contractor");
+  const [showDraft, setShowDraft] = useJobState(job.id, false);
+  const [desc, setDesc] = useJobState(job.id, "");
+  const [reason, setReason] = useJobState(job.id, "");
+  const [delta, setDelta] = useJobState(job.id, "");
+  const [timeDelta, setTimeDelta] = useJobState(job.id, "+1 day");
+  const [photoUrl, setPhotoUrl] = useJobState<string | null>(job.id, null);
+  const [busy, setBusy] = useJobState(job.id, false);
 
   const handleCopyUrl = async (fullUrl: string) => {
     try {
@@ -136,9 +137,9 @@ export function ChangeOrderShield({
       {/* Proactive Scope-Drift Alerts */}
       {driftAlerts.length > 0 && (
         <div className="stack" data-testid="drift-alerts-list">
-          {driftAlerts.map((a) => (
+          {driftAlerts.map((a, idx) => (
             <div
-              key={a.id}
+              key={idx}
               className={"alert " + (a.severity === "high" ? "alert-high" : a.severity === "medium" ? "alert-medium" : "alert-info")}
             >
               <strong>{a.title}</strong>
@@ -205,8 +206,8 @@ export function ChangeOrderShield({
 
         {links.length > 0 && (
           <div className="stack" style={{ gap: 8 }}>
-            {links.map((l) => (
-              <div key={l.id} className="row-between" style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
+            {links.map((l, idx) => (
+              <div key={idx} className="row-between" style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 700 }}>
                     {l.contractorLabel} <span className="mono">({l.tokenPreview})</span>
@@ -279,9 +280,9 @@ export function ChangeOrderShield({
             No mid-job extras yet. Share the zero-login link above so any unexpected work gets photographed and priced before it starts.
           </div>
         ) : (
-          changeOrders.map((co) => (
+          changeOrders.map((co, idx) => (
             <div
-              key={co.id}
+              key={idx}
               className="stack"
               style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16 }}
               data-testid={"co-card-" + co.coNumber}

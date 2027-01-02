@@ -58,12 +58,12 @@ export function ChangeRequestComparisonPanel({
           </span>
         </div>
       ) : (
-        comparisons.map((c) => {
+        comparisons.map((c, idx) => {
           const excluded = c.scopeMatches.filter((m) => m.kind === "excluded");
           const included = c.scopeMatches.filter((m) => m.kind === "included");
           return (
             <article
-              key={c.id}
+              key={idx}
               className="stack"
               style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16, gap: 8 }}
               data-testid={"co-compare-" + c.coNumber}

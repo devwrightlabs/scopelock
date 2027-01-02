@@ -19,11 +19,14 @@ export const memoryCache = {
   },
 };
 
-beforeEach(() => {
+function resetSessionCache() {
   cachedSessions.clear();
   Object.defineProperty(globalThis, "caches", {
     configurable: true,
     writable: true,
     value: { default: memoryCache },
   });
-});
+}
+
+resetSessionCache();
+beforeEach(resetSessionCache);

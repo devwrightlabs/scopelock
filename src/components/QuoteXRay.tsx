@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { Job, Quote } from "../../shared/types.ts";
@@ -38,14 +39,14 @@ export function QuoteXRay({
   onGoToScope,
 }: QuoteXRayProps) {
   const actions = useActions();
-  const [showAdd, setShowAdd] = useState(quotes.length === 0);
-  const [contractorName, setContractorName] = useState("");
-  const [contractorPhone, setContractorPhone] = useState("");
-  const [contractorPi, setContractorPi] = useState("");
-  const [rawText, setRawText] = useState("");
-  const [photoDataUrl, setPhotoDataUrl] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useJobState(job.id, quotes.length === 0);
+  const [contractorName, setContractorName] = useJobState(job.id, "");
+  const [contractorPhone, setContractorPhone] = useJobState(job.id, "");
+  const [contractorPi, setContractorPi] = useJobState(job.id, "");
+  const [rawText, setRawText] = useJobState(job.id, "");
+  const [photoDataUrl, setPhotoDataUrl] = useJobState<string | null>(job.id, null);
+  const [saving, setSaving] = useJobState(job.id, false);
+  const [err, setErr] = useJobState<string | null>(job.id, null);
 
   const outliers = detectPartsMarkupOutliers(quotes);
   const livePreview = rawText.trim() ? parseQuoteText(rawText, job.category, piUsdRate) : null;
@@ -211,9 +212,9 @@ export function QuoteXRay({
       {outliers.length > 0 && (
         <div className="alert alert-high" data-testid="parts-markup-alert">
           <strong>Parts Markup Outlier Detected</strong>
-          {outliers.map((o) => (
-            <div key={o.quoteId} style={{ fontSize: 13 }}>
-              {o.contractorName} quoted <strong>{formatStoredPi(quotes.find((q) => q.id === o.quoteId)?.piAmounts?.parts, o.partsTotal, piUsdRate)}</strong> for parts —{" "}
+          {outliers.map((o, idx) => (
+            <div key={idx} style={{ fontSize: 13 }}>
+              {o.contractorName} quoted <strong>{formatStoredPi(quotes.find((q, idx) => q.id === o.quoteId)?.piAmounts?.parts, o.partsTotal, piUsdRate)}</strong> for parts —{" "}
               <strong>+{o.markupPercent}% ({formatPiEstimate(o.dollarDiff, piUsdRate, { signed: true })})</strong> above peer benchmark ({formatPiEstimate(o.benchmarkParts, piUsdRate, { withEstimateTag: true })}).
             </div>
           ))}
@@ -234,8 +235,8 @@ export function QuoteXRay({
                 <thead>
                   <tr>
                     <th>Metric</th>
-                    {quotes.map((q) => (
-                      <th key={q.id}>
+                    {quotes.map((q, idx) => (
+                      <th key={idx}>
                         <div className="quote-card-price">{formatStoredPi(q.piAmounts?.total, q.totalAmount, piUsdRate)}</div>
                         {q.contractorName}
                         {q.id === job.winningQuoteId && (
@@ -250,10 +251,10 @@ export function QuoteXRay({
                 <tbody>
                   <tr>
                     <td>Parts</td>
-                    {quotes.map((q) => {
+                    {quotes.map((q, idx) => {
                       const out = outliers.find((o) => o.quoteId === q.id);
                       return (
-                        <td key={q.id}>
+                        <td key={idx}>
                           {formatStoredPi(q.piAmounts?.parts, q.partsTotal, piUsdRate)}
                           {out && (
                             <div style={{ marginTop: 8 }}>
@@ -266,26 +267,26 @@ export function QuoteXRay({
                   </tr>
                   <tr>
                     <td>Labor</td>
-                    {quotes.map((q) => (
-                      <td key={q.id}>{formatStoredPi(q.piAmounts?.labor, q.laborTotal, piUsdRate)}</td>
+                    {quotes.map((q, idx) => (
+                      <td key={idx}>{formatStoredPi(q.piAmounts?.labor, q.laborTotal, piUsdRate)}</td>
                     ))}
                   </tr>
                   <tr>
                     <td>Warranty</td>
-                    {quotes.map((q) => (
-                      <td key={q.id}>{q.warrantyText}</td>
+                    {quotes.map((q, idx) => (
+                      <td key={idx}>{q.warrantyText}</td>
                     ))}
                   </tr>
                   <tr>
                     <td>Timeline</td>
-                    {quotes.map((q) => (
-                      <td key={q.id}>{q.timelineText}</td>
+                    {quotes.map((q, idx) => (
+                      <td key={idx}>{q.timelineText}</td>
                     ))}
                   </tr>
                   <tr>
                     <td>Missing Basics</td>
-                    {quotes.map((q) => (
-                      <td key={q.id}>
+                    {quotes.map((q, idx) => (
+                      <td key={idx}>
                         <span className={"badge " + (q.flags.length === 0 ? "badge-ok" : "badge-high")}>
                           {q.flags.length} flag{q.flags.length === 1 ? "" : "s"}
                         </span>
@@ -297,8 +298,8 @@ export function QuoteXRay({
             </div>
           </div>
 
-          {quotes.map((q) => (
-            <div key={q.id} className="card stack">
+          {quotes.map((q, idx) => (
+            <div key={idx} className="card stack">
               <div className="row-between">
                 <div>
                   <div className="quote-card-price" data-testid={"quote-card-price-" + q.id}>
@@ -325,9 +326,9 @@ export function QuoteXRay({
 
               {q.flags.length > 0 ? (
                 <div className="stack" style={{ gap: 8 }}>
-                  {q.flags.map((f) => (
+                  {q.flags.map((f, idx) => (
                     <div
-                      key={f.code}
+                      key={idx}
                       className={"alert " + (f.severity === "high" ? "alert-high" : "alert-medium")}
                       style={{ padding: "8px 8px" }}
                     >

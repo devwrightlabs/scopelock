@@ -59,8 +59,8 @@ export function FinalPaymentRequest({ bundle }: { bundle: JobBundle }) {
               <dt>{state.payment.baseSource === "stored" ? "Saved agreed quote" : "Agreed quote (estimated at current rate)"}</dt>
               <dd style={{ margin: 0 }}>{formatPiValue(state.payment.basePi)}</dd>
             </div>
-            {state.payment.changeOrders.map((co) => (
-              <div className="row-between" key={co.id}>
+            {state.payment.changeOrders.map((co, idx) => (
+              <div className="row-between" key={idx}>
                 <dt>{co.label}</dt>
                 <dd style={{ margin: 0 }}>{formatPiValue(co.pi, { signed: true })}</dd>
               </div>

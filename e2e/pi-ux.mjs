@@ -42,12 +42,12 @@ async function auditScreen(page, name, { sticky = true } = {}) {
   });
   assert.equal(targets.length, 0, name + " has tap targets under 44px: " + targets.join(" | "));
   if (sticky) {
-    const bars = page.getByTestId("sticky-cta");
+    const bars = page.getByTestId("sticky-cta").filter({ visible: true });
     assert.equal(await bars.count(), 1, name + " should have one sticky CTA bar");
     const primaries = await bars.locator(".btn-primary, .btn-pi").count();
     assert.equal(primaries, 1, name + " sticky bar should hold one primary button");
     const outside = await page.evaluate(() =>
-      [...document.querySelectorAll(".btn-primary, .btn-pi")].filter((b) => !b.closest("[data-testid=sticky-cta]") && !b.closest("[data-testid=payment-confirm-sheet]")).map((b) => b.textContent.trim())
+      [...document.querySelectorAll(".btn-primary, .btn-pi")].filter((b) => !b.closest("[hidden]") && !b.closest("[data-testid=sticky-cta]") && !b.closest("[data-testid=payment-confirm-sheet]")).map((b) => b.textContent.trim())
     );
     assert.equal(outside.length, 0, name + " has competing primary buttons: " + outside.join(" | "));
     const box = await bars.locator(".btn-primary, .btn-pi").boundingBox();
@@ -70,7 +70,7 @@ export async function verifyPiUx(browser, baseUrl, shotDir) {
     try {
       await page.goto(baseUrl + "/", { waitUntil: "networkidle" });
       await auditScreen(page, "Homepage " + tag);
-      assert.equal(await page.getByTestId("sticky-cta").getByTestId("sign-in-pi-btn").count(), 1, "Homepage sticky CTA is Sign in with Pi");
+      assert.equal(await page.getByTestId("sticky-cta").filter({ visible: true }).getByTestId("sign-in-pi-btn").count(), 1, "Homepage sticky CTA is Sign in with Pi");
       assert.equal(await page.getByTestId("sign-in-pi-btn").count(), 1, "Homepage has exactly one Sign in with Pi");
       await shot("01-homepage");
 
@@ -109,7 +109,7 @@ export async function verifyPiUx(browser, baseUrl, shotDir) {
         return head ? head.textContent : "";
       });
       assert(!matrixFirst.includes("$"), "Comparison matrix should not show $");
-      await page.waitForFunction(() => !document.querySelector("[data-testid=sticky-cta] button:disabled"));
+      await page.waitForFunction(() => ![...document.querySelectorAll("[data-testid=sticky-cta] button:disabled")].some((b) => !b.closest("[hidden]")));
       await page.getByTestId("quote-comparison-matrix").scrollIntoViewIfNeeded();
       await shot("03-quote-xray");
 
@@ -185,7 +185,7 @@ export async function verifyPiUx(browser, baseUrl, shotDir) {
       const cancelBox = await cancel.boundingBox();
       assert(cancelBox.y < payBox.y, "Cancel sits above the pay button");
       assert(payBox.y > viewport.height * 0.6, "Pay button is in the bottom thumb zone");
-      assert.equal(await page.getByTestId("sticky-cta").count(), 0, "Sticky CTA hides while the sheet is open");
+      assert.equal(await page.getByTestId("sticky-cta").filter({ visible: true }).count(), 0, "Sticky CTA hides while the sheet is open");
       await shot("09-payment-sheet");
       await cancel.click();
       await sheet.waitFor({ state: "hidden" });
