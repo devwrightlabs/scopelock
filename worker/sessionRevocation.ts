@@ -19,11 +19,6 @@ export class SessionRevocationUnavailable extends Error {
   }
 }
 
-export function requireDenylist(env: RevocationEnv): SessionDenylist {
-  if (!env.SESSION_DENYLIST) throw new SessionRevocationUnavailable();
-  return env.SESSION_DENYLIST;
-}
-
 export async function revocationKey(token: string, jti: string | null): Promise<string> {
   // Tokens issued before jti was introduced are identified by a hash, never by the raw token.
   return "revoked:" + (jti ? jti : "legacy-" + (await sha256Hex(token)));
@@ -53,7 +48,9 @@ interface ActiveCheck {
 const activeChecks = new Map<string, Set<ActiveCheck>>();
 
 export async function isSessionRevoked(env: RevocationEnv, token: string, jti: string | null): Promise<boolean> {
-  const kv = requireDenylist(env);
+  const kv = env.SESSION_DENYLIST;
+  // Until KV is provisioned, signed sessions continue to use their normal expiry.
+  if (!kv) return false;
   const key = await revocationKey(token, jti);
   const cache = defaultCache();
   const url = cacheKey(key);
@@ -122,7 +119,9 @@ export async function revokeRequestSessions(request: Request, env: RevocationEnv
     [...tokens].map(async (token) => {
       const session = await verifySessionToken(token, secret);
       if (!session) return;
-      const kv = requireDenylist(env);
+      const kv = env.SESSION_DENYLIST;
+      // Without KV, logout still expires the browser's session cookies.
+      if (!kv) return;
       const key = await revocationKey(token, session.jti);
       try {
         if ((await kv.get(key)) === null) {

@@ -144,7 +144,6 @@ describe("Server-side session revocation", () => {
     const token = await s.login();
     const headers = { Authorization: "Bearer " + token };
     const unavailable: WorkerEnv[] = [
-      { ...s.env, SESSION_DENYLIST: undefined },
       {
         ...s.env,
         SESSION_DENYLIST: {
@@ -165,11 +164,10 @@ describe("Server-side session revocation", () => {
       expect(logout.status).toBe(503);
       expect(logout.headers.getSetCookie()).toEqual([]);
     }
-    for (const env of unavailable.slice(0, 2)) {
+    for (const env of unavailable.slice(0, 1)) {
       expect((await s.jobs(token, env)).status).toBe(503);
       expect((await s.call("/api/auth/me", { headers }, env)).status).toBe(503);
     }
-    expect((await s.call("/api/auth/demo", { method: "POST", body: "{}" }, unavailable[0])).status).toBe(503);
     expect((await s.call("/api/auth/logout", { method: "POST", headers })).status).toBe(200);
     expect((await s.jobs(token)).status).toBe(401);
   });

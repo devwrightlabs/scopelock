@@ -1,7 +1,6 @@
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   isSessionRevoked,
-  requireDenylist,
   revokeRequestSessions,
   SessionRevocationUnavailable,
   type RevocationEnv,
@@ -281,7 +280,6 @@ async function routeApiRequest(
 
   // Auth: Pi Sign-in (/v2/me server-side verification)
   if (path === "/api/auth/pi" && method === "POST") {
-    requireDenylist(env);
     const body = await readJson<{ accessToken?: string }>(request);
     if (!body?.accessToken) {
       return json({ error: "Pi sign-in requires accessToken." }, 400);
@@ -301,7 +299,6 @@ async function routeApiRequest(
     if (env.ALLOW_LOCAL_SANDBOX_AUTH !== "true") {
       return json({ error: "Sandbox demo sign-in is disabled in production." }, 403);
     }
-    requireDenylist(env);
     const body = await readJson<{ username?: string }>(request);
     const uname = (body?.username || "pioneer_homeowner").replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "pioneer_homeowner";
     const user = await repo.upsertUser("sandbox_uid_" + uname, uname);
