@@ -65,7 +65,7 @@ export function ChangeRequestComparisonPanel({
             <article
               key={c.id}
               className="stack"
-              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 12, gap: 8 }}
+              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16, gap: 8 }}
               data-testid={"co-compare-" + c.coNumber}
             >
               <div className="row-between">
@@ -101,8 +101,8 @@ export function ChangeRequestComparisonPanel({
                 </div>
               )}
 
-              <div className="stack" style={{ gap: 6 }}>
-                <div className="row-between" style={{ background: "#f8fafc", borderRadius: 10, padding: "10px 12px" }}>
+              <div className="stack" style={{ gap: 8 }}>
+                <div className="row-between" style={{ background: "#f8fafc", borderRadius: 10, padding: "8px 16px" }}>
                   <span style={{ fontSize: 13, fontWeight: 700 }} data-testid={"co-compare-now-label-" + c.coNumber}>
                     {c.scopeLocked ? "Locked total now" : c.hasWinningQuote ? "Unlocked quote total now" : "Scope not locked yet"}
                   </span>
@@ -110,13 +110,13 @@ export function ChangeRequestComparisonPanel({
                     {projectPi(c.currentLockedTotal)}
                   </span>
                 </div>
-                <div className="row-between" style={{ background: "#ecfdf5", borderRadius: 10, padding: "10px 12px" }}>
+                <div className="row-between" style={{ background: "#ecfdf5", borderRadius: 10, padding: "8px 16px" }}>
                   <span style={{ fontSize: 13, fontWeight: 700 }}>If this request is approved</span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-approve-" + c.coNumber}>
                     {c.creditExceedsTotal ? "Cannot approve" : projectPi(c.totalIfApproved, Number.isFinite(c.priceDelta) ? c.priceDelta : 0)}
                   </span>
                 </div>
-                <div className="row-between" style={{ background: "#fef2f2", borderRadius: 10, padding: "10px 12px" }}>
+                <div className="row-between" style={{ background: "#fef2f2", borderRadius: 10, padding: "8px 16px" }}>
                   <span style={{ fontSize: 13, fontWeight: 700 }}>If this request is declined</span>
                   <span style={{ fontSize: 15, fontWeight: 800 }} data-testid={"co-compare-decline-" + c.coNumber}>
                     {projectPi(c.totalIfDeclined)}

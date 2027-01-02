@@ -1,7 +1,15 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import {
+  isSessionRevoked,
+  requireDenylist,
+  revokeRequestSessions,
+  SessionRevocationUnavailable,
+  type RevocationEnv,
+} from "./sessionRevocation.ts";
 import type {
   ChangeOrder,
   Job,
+  JobListItem,
   JobCategory,
   JobDomain,
   Milestone,
@@ -22,13 +30,14 @@ import { calculateFinalPayment } from "../shared/finalPayment.ts";
 import { DEFAULT_PI_USD_RATE, PEGPAY_OFFERS, usdToPi } from "../shared/pegpay.ts";
 import {
   buildSessionCookie,
+  clearLegacySessionCookie,
+  clearSessionCookie,
   createSessionToken,
   extractTokenFromRequest,
   sanitizeUser,
   sessionSecret,
   verifyPiAccessToken,
   verifySessionToken,
-  type AuthEnv,
 } from "./auth.ts";
 import type { ScopeLockRepo } from "./db.ts";
 import { checkRateLimit, generateId, generateSecureToken, sha256Hex } from "./shield.ts";
@@ -40,7 +49,7 @@ import {
   currentProjectTotal,
 } from "../shared/changeRequestComparison.ts";
 
-export interface WorkerEnv extends AuthEnv {
+export interface WorkerEnv extends RevocationEnv {
   DB?: D1Database;
   ASSETS?: { fetch: (req: Request) => Promise<Response> };
   PI_MODE?: string;
@@ -116,6 +125,15 @@ function json(data: unknown, status = 200, extraHeaders?: Record<string, string>
       ...(extraHeaders || {}),
     },
   });
+}
+
+function sessionCookieResponse(data: unknown, requestUrl: string, cookie: string): Response {
+  const response = json(data, 200);
+  const legacy = clearLegacySessionCookie(requestUrl);
+  // Legacy first: a browser that ignores Partitioned must end with the current cookie.
+  if (legacy) response.headers.append("Set-Cookie", legacy);
+  response.headers.append("Set-Cookie", cookie);
+  return response;
 }
 
 async function readJson<T>(request: Request): Promise<T | null> {
@@ -204,10 +222,27 @@ async function requireAuth(request: Request, env: WorkerEnv, repo: ScopeLockRepo
   if (!token) return null;
   const session = await verifySessionToken(token, sessionSecret(env));
   if (!session) return null;
+  if (await isSessionRevoked(env, token, session.jti)) return null;
   return repo.getUserById(session.userId);
 }
 
 export async function handleApiRequest(
+  request: Request,
+  env: WorkerEnv,
+  repo: ScopeLockRepo,
+  fetcher: typeof fetch = fetch
+): Promise<Response> {
+  try {
+    return await routeApiRequest(request, env, repo, fetcher);
+  } catch (error) {
+    if (error instanceof SessionRevocationUnavailable) {
+      return json({ error: error.message, code: "session_verification_unavailable" }, 503);
+    }
+    throw error;
+  }
+}
+
+async function routeApiRequest(
   request: Request,
   env: WorkerEnv,
   repo: ScopeLockRepo,
@@ -246,6 +281,7 @@ export async function handleApiRequest(
 
   // Auth: Pi Sign-in (/v2/me server-side verification)
   if (path === "/api/auth/pi" && method === "POST") {
+    requireDenylist(env);
     const body = await readJson<{ accessToken?: string }>(request);
     if (!body?.accessToken) {
       return json({ error: "Pi sign-in requires accessToken." }, 400);
@@ -254,11 +290,7 @@ export async function handleApiRequest(
       const identity = await verifyPiAccessToken(body.accessToken, env, fetcher);
       const user = await repo.upsertUser(identity.piUid, identity.username);
       const token = await createSessionToken(user, sessionSecret(env));
-      return json(
-        { user: sanitizeUser(user), sessionToken: token },
-        200,
-        { "Set-Cookie": buildSessionCookie(token, request.url) }
-      );
+      return sessionCookieResponse({ user: sanitizeUser(user), sessionToken: token }, request.url, buildSessionCookie(token, request.url));
     } catch (err) {
       return json({ error: (err as Error).message || "Pi authentication failed." }, 401);
     }
@@ -269,15 +301,12 @@ export async function handleApiRequest(
     if (env.ALLOW_LOCAL_SANDBOX_AUTH !== "true") {
       return json({ error: "Sandbox demo sign-in is disabled in production." }, 403);
     }
+    requireDenylist(env);
     const body = await readJson<{ username?: string }>(request);
     const uname = (body?.username || "pioneer_homeowner").replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "pioneer_homeowner";
     const user = await repo.upsertUser("sandbox_uid_" + uname, uname);
     const token = await createSessionToken(user, sessionSecret(env));
-    return json(
-      { user: sanitizeUser(user), sessionToken: token },
-      200,
-      { "Set-Cookie": buildSessionCookie(token, request.url) }
-    );
+    return sessionCookieResponse({ user: sanitizeUser(user), sessionToken: token }, request.url, buildSessionCookie(token, request.url));
   }
 
   if (path === "/api/auth/me" && method === "GET") {
@@ -287,11 +316,9 @@ export async function handleApiRequest(
   }
 
   if (path === "/api/auth/logout" && method === "POST") {
-    return json(
-      { ok: true },
-      200,
-      { "Set-Cookie": "scopelock_session=; Path=/; HttpOnly; Max-Age=0" }
-    );
+    // If revocation fails, keep the cookies so the client can retry signing out.
+    await revokeRequestSessions(request, env, sessionSecret(env));
+    return sessionCookieResponse({ ok: true }, request.url, clearSessionCookie(request.url));
   }
 
   // ZERO-LOGIN CONTRACTOR PORTAL ROUTES (/api/contractor/:token...)
@@ -480,7 +507,14 @@ export async function handleApiRequest(
   // Jobs list & create
   if (path === "/api/jobs" && method === "GET") {
     const jobs = await repo.listJobs(user.id);
-    return json({ jobs });
+    const items: JobListItem[] = await Promise.all(
+      jobs.map(async (job) => {
+        const quotes = await repo.listQuotes(job.id);
+        const priced = quotes.find((q) => q.id === job.winningQuoteId) ?? quotes[0];
+        return { ...job, priceUsd: priced ? priced.totalAmount : null };
+      })
+    );
+    return json({ jobs: items });
   }
 
   if (path === "/api/jobs" && method === "POST") {

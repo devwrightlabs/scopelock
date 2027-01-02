@@ -5,6 +5,7 @@ import type {
   ChangeOrder,
   ContractorLink,
   Job,
+  JobListItem,
   JobBundle,
   JobCategory,
   JobDomain,
@@ -17,14 +18,63 @@ import type {
 } from "../../shared/types.ts";
 
 const SIGNED_OUT_KEY = "scopelock_signed_out";
+const SIGNED_OUT_MAX_AGE_SECONDS = 60 * 60 * 24 * 7;
 
-let locallySignedOut = localStore.getItem(SIGNED_OUT_KEY) === "1";
+// Cookies survive reloads even when localStorage and sessionStorage are blocked,
+// so the signed-out marker is mirrored into a first-party cookie.
+function readSignedOutCookie(): boolean {
+  if (typeof document === "undefined") return false;
+  try {
+    return document.cookie.split(/;\s*/).includes(SIGNED_OUT_KEY + "=1");
+  } catch {
+    return false;
+  }
+}
+
+function writeSignedOutCookie(signedOut: boolean): void {
+  if (typeof document === "undefined") return;
+  try {
+    const secure = typeof location !== "undefined" && location.protocol === "https:";
+    const attributes = "; Path=/; SameSite=" + (secure ? "None; Secure; Partitioned" : "Lax");
+    document.cookie = signedOut
+      ? SIGNED_OUT_KEY + "=1; Max-Age=" + SIGNED_OUT_MAX_AGE_SECONDS + attributes
+      : SIGNED_OUT_KEY + "=; Max-Age=0" + attributes;
+  } catch {
+    // Cookies unavailable; the storage marker and in-memory state still apply.
+  }
+}
+
+function persistedSignedOut(): boolean {
+  return readSignedOutCookie() || localStore.getItem(SIGNED_OUT_KEY) === "1";
+}
+
+let locallySignedOut = persistedSignedOut();
 let sessionToken: string | null = locallySignedOut ? null : localStore.getItem("scopelock_token");
 
 // Tokens here are held only in memory for the server sign-out request.
 let logoutSession: { token: string | null } | null = null;
 let retrySession: { token: string | null } | null = null;
 let logoutRequest: Promise<void> | null = null;
+
+export type SessionChange = "signed-out" | "signed-in";
+type SessionListener = (change: SessionChange) => void;
+const sessionListeners = new Set<SessionListener>();
+
+export function onLocalSessionChange(listener: SessionListener): () => void {
+  sessionListeners.add(listener);
+  return () => sessionListeners.delete(listener);
+}
+
+function emitSessionChange(change: SessionChange): void {
+  for (const listener of sessionListeners) listener(change);
+}
+
+function markSignedOut(): void {
+  locallySignedOut = true;
+  setSessionToken(null);
+  localStore.setItem(SIGNED_OUT_KEY, "1");
+  writeSignedOutCookie(true);
+}
 
 export function setSessionToken(token: string | null): void {
   sessionToken = token;
@@ -33,6 +83,7 @@ export function setSessionToken(token: string | null): void {
     locallySignedOut = false;
     retrySession = null;
     localStore.removeItem(SIGNED_OUT_KEY);
+    writeSignedOutCookie(false);
   } else {
     localStore.removeItem("scopelock_token");
   }
@@ -41,9 +92,51 @@ export function setSessionToken(token: string | null): void {
 export function clearLocalSession(): void {
   logoutSession = { token: sessionToken ?? (locallySignedOut ? null : localStore.getItem("scopelock_token")) };
   retrySession = null;
-  locallySignedOut = true;
-  setSessionToken(null);
-  localStore.setItem(SIGNED_OUT_KEY, "1");
+  markSignedOut();
+  emitSessionChange("signed-out");
+}
+
+/** Applies a sign-out performed in another tab without sending another server request. */
+export function applyRemoteSignOut(): void {
+  logoutSession = null;
+  retrySession = null;
+  markSignedOut();
+}
+
+export function isLocallySignedOut(): boolean {
+  return locallySignedOut;
+}
+
+/**
+ * Re-reads the persisted signed-out markers, which another tab may have changed.
+ * Returns true when this tab must show the signed-out screen.
+ */
+export function syncSignedOutFromOtherTabs(): boolean {
+  if (locallySignedOut) adoptRemoteSignIn();
+  else if (persistedSignedOut()) applyRemoteSignOut();
+  return locallySignedOut;
+}
+
+/**
+ * Adopts a sign-in performed in another tab. Pass force when the other tab
+ * announced the sign-in, because a tab with blocked storage keeps its own
+ * in-memory signed-out marker that the other tab cannot clear.
+ */
+export function adoptRemoteSignIn(force = false): void {
+  if (locallySignedOut && (force || !persistedSignedOut())) {
+    localStore.removeItem(SIGNED_OUT_KEY);
+    writeSignedOutCookie(false);
+    locallySignedOut = false;
+    sessionToken = localStore.getItem("scopelock_token");
+  }
+}
+
+/** Reads the session from the server, including a session another tab signed in to. */
+export async function recheckSession(): Promise<User | null> {
+  if (syncSignedOutFromOtherTabs()) return null;
+  adoptRemoteSignIn();
+  const me = await api.me();
+  return me.user;
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -100,6 +193,7 @@ export const api = {
       body: JSON.stringify({ accessToken }),
     });
     setSessionToken(res.sessionToken);
+    emitSessionChange("signed-in");
     return res.user;
   },
 
@@ -110,6 +204,7 @@ export const api = {
       body: JSON.stringify({ username }),
     });
     setSessionToken(res.sessionToken);
+    emitSessionChange("signed-in");
     return res.user;
   },
 
@@ -128,16 +223,13 @@ export const api = {
 
   retryLogout: async () => {
     const previous = retrySession;
-    retrySession = null;
     if (!previous) return;
-    try {
-      await sendLogout(previous.token);
-    } finally {
-      retrySession = null;
-    }
+    // Keep the in-memory retry session until the server confirms the sign-out.
+    await sendLogout(previous.token);
+    if (retrySession === previous) retrySession = null;
   },
 
-  listJobs: () => apiFetch<{ jobs: Job[] }>("/api/jobs"),
+  listJobs: () => apiFetch<{ jobs: JobListItem[] }>("/api/jobs"),
 
   createJob: (payload: {
     title: string;

@@ -1,3 +1,4 @@
+import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -54,6 +55,7 @@ async function fixture() {
   const db = await openLocalD1();
   const repo = new D1ScopeLockRepo(db);
   const env: WorkerEnv = {
+    SESSION_DENYLIST: memoryDenylist(),
     ALLOW_LOCAL_SANDBOX_AUTH: "true",
     PEGPAY: {
       fetch: async () => Response.json({ piUsdRate: rate }),

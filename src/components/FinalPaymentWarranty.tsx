@@ -1,4 +1,5 @@
 import { FinalPaymentRequest } from "./FinalPaymentRequest.tsx";
+import { StickyCta } from "./StickyCta.tsx";
 import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
 import { localStore } from "../lib/storage.ts";
@@ -229,7 +230,7 @@ export function FinalPaymentWarranty({
             <div>{warranty.detail}</div>
           </div>
         )}
-        <form className="stack" onSubmit={saveWarranty}>
+        <form id="warranty-form" className="stack" onSubmit={saveWarranty}>
           <label htmlFor="warranty-done">Job completion date</label>
           <input
             id="warranty-done"
@@ -249,7 +250,7 @@ export function FinalPaymentWarranty({
             value={months}
             onChange={(e) => setMonths(e.target.value)}
           />
-          <button type="submit" className="btn btn-primary btn-full">Save warranty on this device</button>
+
         </form>
         <form className="stack" onSubmit={addCallback}>
           <label htmlFor="callback-note">Log a callback</label>
@@ -279,6 +280,11 @@ export function FinalPaymentWarranty({
           </ul>
         )}
       </section>
+      <StickyCta>
+        <button type="submit" form="warranty-form" className="btn btn-primary" data-testid="sticky-save-warranty-btn">
+          Save warranty on this device
+        </button>
+      </StickyCta>
     </div>
   );
 }

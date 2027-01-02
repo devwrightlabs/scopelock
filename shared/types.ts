@@ -183,6 +183,11 @@ export interface Job {
   updatedAt: string;
 }
 
+/** Job list entry with the winning quote total, or the first quote total while quoting. */
+export interface JobListItem extends Job {
+  priceUsd: number | null;
+}
+
 export interface JobBundle {
   job: Job;
   quotes: Quote[];

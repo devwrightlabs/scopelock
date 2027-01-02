@@ -1,3 +1,4 @@
+import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -53,6 +54,7 @@ it("stores exact Pi in existing D1 JSON columns and converts only legacy rows", 
   const repo = new D1ScopeLockRepo(db);
   let rate = 0.05711;
   const env: WorkerEnv = {
+    SESSION_DENYLIST: memoryDenylist(),
     ALLOW_LOCAL_SANDBOX_AUTH: "true",
     PEGPAY: {
       fetch: async () => Response.json({ piUsdRate: rate }),

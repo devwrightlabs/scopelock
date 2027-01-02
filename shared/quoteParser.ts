@@ -537,6 +537,8 @@ export function parseQuoteText(rawText: string, category: JobCategory, piUsdRate
     const dollarMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
     const piMatch = !dollarMatch && isValidPiUsdRate(piUsdRate) ? line.match(PI_AMOUNT) : null;
     let moneyMatch: [string, string] | null = dollarMatch ? [dollarMatch[0], dollarMatch[1]] : null;
+    const plainMatch = /:\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*$/.exec(line);
+    if (!moneyMatch && plainMatch) moneyMatch = [plainMatch[1], plainMatch[1]];
     let linePi: number | null = null;
     if (piMatch) {
       linePi = Number(piMatch[1].replace(/,/g, ""));

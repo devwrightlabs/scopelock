@@ -38,13 +38,13 @@ export function useActions() {
   return { bind, submit, resumable, run: controller.start, reset: controller.reset };
 }
 
-export function ActionErrors() {
+export function ActionErrors({ inline = false }: { inline?: boolean } = {}) {
   const controller = useController();
   const failures = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
 
   if (failures.length === 0) return null;
   return (
-    <div className="action-errors">
+    <div className={inline ? "action-errors action-errors-inline" : "action-errors"}>
       {failures.map((failure) => (
         <div className="alert alert-high" role="alert" key={failure.key} data-testid="action-error">
           <strong>{failure.label}</strong>

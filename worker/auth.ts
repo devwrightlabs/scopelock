@@ -39,6 +39,7 @@ export async function createSessionToken(user: { id: string; piUid: string; user
     sub: user.id,
     piUid: user.piUid,
     username: user.username,
+    jti: crypto.randomUUID(),
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
   };
   const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payloadObj)));
@@ -49,7 +50,7 @@ export async function createSessionToken(user: { id: string; piUid: string; user
 export async function verifySessionToken(
   token: string,
   secret: string
-): Promise<{ userId: string; piUid: string; username: string } | null> {
+): Promise<{ userId: string; piUid: string; username: string; jti: string | null; exp: number } | null> {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -61,12 +62,16 @@ export async function verifySessionToken(
       piUid?: string;
       username?: string;
       exp?: number;
+      jti?: unknown;
     };
     if (!decoded.sub || !decoded.exp || decoded.exp < Date.now()) return null;
+    if (decoded.jti !== undefined && (typeof decoded.jti !== "string" || !decoded.jti)) return null;
     return {
       userId: decoded.sub,
       piUid: decoded.piUid || "",
       username: decoded.username || "",
+      jti: decoded.jti ?? null,
+      exp: decoded.exp,
     };
   } catch {
     return null;
@@ -90,7 +95,20 @@ export function extractTokenFromRequest(request: Request): string | null {
 export function buildSessionCookie(token: string, requestUrl: string): string {
   const isHttps = requestUrl.startsWith("https://");
   const base = "scopelock_session=" + encodeURIComponent(token) + "; Path=/; HttpOnly; Max-Age=604800";
-  return isHttps ? base + "; SameSite=None; Secure" : base + "; SameSite=Lax";
+  return isHttps ? base + "; SameSite=None; Secure; Partitioned" : base + "; SameSite=Lax";
+}
+
+export function clearSessionCookie(requestUrl: string): string {
+  const isHttps = requestUrl.startsWith("https://");
+  const base = "scopelock_session=; Path=/; HttpOnly; Max-Age=0";
+  return isHttps ? base + "; SameSite=None; Secure; Partitioned" : base + "; SameSite=Lax";
+}
+
+// Sessions issued before the cookie became Partitioned are stored unpartitioned.
+// Sign-in and sign-out expire that legacy cookie so it cannot coexist or survive logout.
+export function clearLegacySessionCookie(requestUrl: string): string | null {
+  if (!requestUrl.startsWith("https://")) return null;
+  return "scopelock_session=; Path=/; HttpOnly; Max-Age=0; SameSite=None; Secure";
 }
 
 export async function verifyPiAccessToken(

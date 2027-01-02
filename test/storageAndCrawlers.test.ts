@@ -255,7 +255,7 @@ describe.each(["localStorage", "sessionStorage"] as const)("%s helper", (area) =
 
 
 describe.each(["available", "blocked"] as const)("Local sign-out with storage %s", (mode) => {
-  it.each(["success", "failure"] as const)("clears the local session before logout and drops the retry token after retry %s", async (retryResult) => {
+  it.each(["success", "failure"] as const)("clears the local session before logout and keeps the retry token until a retry %s", async (retryResult) => {
     if (mode === "available") local.data.set("scopelock_token", "original-session");
     else blocked.add("localStorage");
     const { api, clearLocalSession, setSessionToken } = await import("../src/lib/api.ts");
@@ -295,8 +295,22 @@ describe.each(["available", "blocked"] as const)("Local sign-out with storage %s
       "Bearer original-session",
       "Bearer original-session",
     ]);
-    await api.retryLogout();
-    expect(logoutCalls).toBe(2);
+    if (retryResult === "failure") {
+      // A failed retry keeps the in-memory token, so the next retry still authenticates.
+      await expect(api.retryLogout()).rejects.toThrow("Failed to fetch");
+      expect(sent.filter((r) => r.path === "/api/auth/logout").map((r) => r.authorization)).toEqual([
+        "Bearer original-session",
+        "Bearer original-session",
+        "Bearer original-session",
+      ]);
+    }
+    if (retryResult === "failure") {
+      await expect(api.retryLogout()).rejects.toThrow("Failed to fetch");
+      expect(logoutCalls).toBe(4);
+    } else {
+      await api.retryLogout();
+      expect(logoutCalls).toBe(2);
+    }
     expect(localStore.getItem("scopelock_token")).toBeNull();
     expect([...local.data.values(), ...session.data.values()]).not.toContain("original-session");
     await api.me();

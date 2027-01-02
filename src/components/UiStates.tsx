@@ -27,7 +27,7 @@ export function ErrorBanner({
       {onRetry && (
         <div>
           <button type="button" className="btn btn-secondary" onClick={onRetry}>
-            Try Again
+            Retry
           </button>
         </div>
       )}
@@ -48,10 +48,10 @@ export function EmptyState({
 }) {
   return (
     <div className="card stack" style={{ textAlign: "center", padding: "24px 16px" }}>
-      <div className="h2" style={{ marginBottom: 2 }}>{title}</div>
+      <div className="h2" style={{ marginBottom: 8 }}>{title}</div>
       <p className="muted" style={{ margin: 0 }}>{description}</p>
       {actionLabel && onAction && (
-        <div style={{ marginTop: 6 }}>
+        <div style={{ marginTop: 8 }}>
           <button type="button" className="btn btn-primary" onClick={onAction}>
             {actionLabel}
           </button>

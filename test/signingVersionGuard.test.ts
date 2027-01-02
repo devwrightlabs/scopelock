@@ -1,3 +1,4 @@
+import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { Miniflare, convertV4MiniflareOptions } from "miniflare";
@@ -51,7 +52,7 @@ type Seen = { scopeVersion: number; scopeHash: string };
 async function setup() {
   const db: Db = await openLocalD1();
   const repo = new D1ScopeLockRepo(db);
-  const env: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true" };
+  const env: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true" };
   const call = (path: string, init: RequestInit = {}) =>
     handleFetch(new Request("https://scopelock.test" + path, init), env, { repo });
   const loginRes = await call("/api/auth/demo", { method: "POST", body: JSON.stringify({}) });
