@@ -1,3 +1,5 @@
+import type { QuotePiAmounts, StoredPi } from "./piStorage.ts";
+
 export type JobDomain = "home" | "auto";
 
 export type JobCategory =
@@ -23,6 +25,7 @@ export interface User {
 }
 
 export interface QuoteLineItem {
+  piAmount?: StoredPi;
   description: string;
   category: "parts" | "labor" | "permit" | "disposal" | "allowance" | "other";
   amount: number;
@@ -37,6 +40,8 @@ export interface QuoteFlag {
 }
 
 export interface Quote {
+  /** Pi amounts recorded when the quote was saved. Absent on older quotes. */
+  piAmounts?: QuotePiAmounts;
   id: string;
   jobId: string;
   contractorName: string;
@@ -61,6 +66,10 @@ export interface Quote {
 }
 
 export interface ScopeDefinition {
+  piAllowances?: {
+    cap?: StoredPi;
+    used?: StoredPi;
+  };
   summary: string;
   included: string[];
   excluded: string[];

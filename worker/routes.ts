@@ -32,6 +32,7 @@ import {
 import type { ScopeLockRepo } from "./db.ts";
 import { checkRateLimit, generateId, generateSecureToken, sha256Hex } from "./shield.ts";
 import { resolveLivePiUsdRate, type PegPayRateEnv } from "./pegpayRate.ts";
+import { recordPi, roundPi, type QuotePiAmounts, type StoredPi } from "../shared/piStorage.ts";
 import {
   CREDIT_EXCEEDS_TOTAL_MESSAGE,
   creditExceedsProjectTotal,
@@ -493,7 +494,15 @@ export async function handleApiRequest(
     const domain: JobDomain = CATEGORY_TEMPLATES[category].domain;
     const now = new Date().toISOString();
     const jobId = generateId("job");
-    const scope = createDefaultScope(category, body.title.trim());
+    const defaultScope = createDefaultScope(category, body.title.trim());
+    const { piUsdRate: scopeRate } = await resolveLivePiUsdRate(env, fetcher);
+    const scope: ScopeDefinition = {
+      ...defaultScope,
+      piAllowances: {
+        cap: recordPi(defaultScope.allowanceCapUsd, scopeRate, now),
+        used: recordPi(defaultScope.allowanceUsedUsd, scopeRate, now),
+      },
+    };
     const scopeHash = await computeScopeHash(jobId, 1, scope, { winningQuoteId: null, winningQuoteTotal: null });
 
     const job: Job = {
@@ -623,7 +632,8 @@ export async function handleApiRequest(
     }>(request);
     if (!body?.contractorName?.trim()) return json({ error: "Contractor name is required." }, 400);
 
-    const parsed = parseQuoteText(body.rawText || "", job.category);
+    const { piUsdRate: quoteRate } = await resolveLivePiUsdRate(env, fetcher);
+    const parsed = parseQuoteText(body.rawText || "", job.category, quoteRate);
     const partsTotal = typeof body.partsTotal === "number" && body.partsTotal >= 0 ? body.partsTotal : parsed.partsTotal;
     const laborTotal = typeof body.laborTotal === "number" && body.laborTotal >= 0 ? body.laborTotal : parsed.laborTotal;
     const otherTotal = typeof body.otherTotal === "number" && body.otherTotal >= 0 ? body.otherTotal : parsed.otherTotal;
@@ -647,6 +657,40 @@ export async function handleApiRequest(
       job.category
     );
 
+    const rateAt = new Date().toISOString();
+    const storedLines = parsed.lineItems.map((item, index) => ({
+      ...item,
+      piAmount: recordPi(item.amount, quoteRate, rateAt, parsed.enteredPi?.lines[index]),
+    }));
+    const categoryPi = (category: "parts" | "labor" | "other", override: number | undefined, value: number): StoredPi => {
+      if (typeof override === "number" && override >= 0) return recordPi(value, quoteRate, rateAt);
+      if (storedLines.length === 0) return recordPi(value, quoteRate, rateAt);
+      const sum = storedLines.reduce((acc, item) => {
+        const itemCategory = item.category === "parts" || item.category === "labor" ? item.category : "other";
+        return itemCategory === category ? acc + item.piAmount.pi : acc;
+      }, 0);
+      return { pi: roundPi(sum), rateAt, piUsdRate: quoteRate };
+    };
+    let totalPi: StoredPi;
+    if (typeof body.totalAmount === "number" && body.totalAmount > 0) {
+      totalPi = recordPi(totalAmount, quoteRate, rateAt);
+    } else if (parsed.enteredPi?.hasExplicitTotal && parsed.enteredPi.explicitTotal !== null) {
+      totalPi = recordPi(totalAmount, quoteRate, rateAt, parsed.enteredPi.explicitTotal);
+    } else if (parsed.enteredPi && !parsed.enteredPi.hasExplicitTotal && storedLines.length > 0) {
+      totalPi = { pi: roundPi(storedLines.reduce((sum, item) => sum + item.piAmount.pi, 0)), rateAt, piUsdRate: quoteRate };
+    } else {
+      totalPi = recordPi(totalAmount, quoteRate, rateAt);
+    }
+    const piAmounts: QuotePiAmounts = {
+      parts: categoryPi("parts", body.partsTotal, partsTotal),
+      labor: categoryPi("labor", body.laborTotal, laborTotal),
+      other: categoryPi("other", body.otherTotal, otherTotal),
+      total: totalPi,
+    };
+    if (storedLines.length === 0 && parsed.enteredPi?.explicitTotal != null && !(typeof body.otherTotal === "number" && body.otherTotal >= 0)) {
+      piAmounts.other = recordPi(otherTotal, quoteRate, rateAt, parsed.enteredPi.explicitTotal);
+    }
+
     const quote: Quote = {
       id: generateId("qt"),
       jobId,
@@ -661,7 +705,8 @@ export async function handleApiRequest(
       totalAmount,
       warrantyText,
       timelineText,
-      lineItems: parsed.lineItems,
+      lineItems: storedLines,
+      piAmounts,
       flags,
       licenseNumber: "",
       licensePhotoUrl: null,
@@ -725,8 +770,27 @@ export async function handleApiRequest(
       return json({ error: RELOAD_TO_EDIT, code: "scope_version_required" }, 409);
     }
     const nextVersion = expectedVersion + 1;
-    const nextHash = await computeScopeHash(job.id, nextVersion, body.scope, await agreementFor(repo, job.id, job.winningQuoteId));
     const now = new Date().toISOString();
+    const submittedScope = body.scope;
+    const piAllowances: { cap?: StoredPi; used?: StoredPi } = {};
+    let scopeRate: number | null = null;
+    for (const [key, field] of [["cap", "allowanceCapUsd"], ["used", "allowanceUsedUsd"]] as const) {
+      const previous = job.scope.piAllowances?.[key];
+      if (submittedScope[field] === job.scope[field]) {
+        // Preserve the originally recorded Pi. Older scopes continue to use the legacy conversion.
+        if (previous) piAllowances[key] = previous;
+      } else {
+        if (scopeRate === null) scopeRate = (await resolveLivePiUsdRate(env, fetcher)).piUsdRate;
+        piAllowances[key] = recordPi(Number(submittedScope[field]), scopeRate, now);
+      }
+    }
+    const scopeWithoutPi = { ...submittedScope };
+    delete scopeWithoutPi.piAllowances;
+    const nextScope: ScopeDefinition = {
+      ...scopeWithoutPi,
+      ...(piAllowances.cap || piAllowances.used ? { piAllowances } : {}),
+    };
+    const nextHash = await computeScopeHash(job.id, nextVersion, nextScope, await agreementFor(repo, job.id, job.winningQuoteId));
 
     // Any edit invalidates prior signatures so both parties re-approve the exact hashed version.
     // Write only the scope, signature, and status columns; the winner and shield flag stay as stored.
@@ -734,7 +798,7 @@ export async function handleApiRequest(
       id: generateId("sv"),
       jobId: job.id,
       version: nextVersion,
-      scope: body.scope,
+      scope: nextScope,
       scopeHash: nextHash,
       ownerSignedName: null,
       ownerSignedAt: null,
@@ -746,7 +810,7 @@ export async function handleApiRequest(
     // history record in the same D1 batch, so two concurrent edits cannot create duplicate version numbers.
     const saved = await repo.saveScopeRevision(
       job.id,
-      { scope: body.scope, scopeVersion: nextVersion, scopeHash: nextHash },
+      { scope: nextScope, scopeVersion: nextVersion, scopeHash: nextHash },
       now,
       { scopeVersion: expectedVersion, scopeHash: expectedHash },
       ver

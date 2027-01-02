@@ -1,3 +1,4 @@
+import type { StoredPi } from "./piStorage.ts";
 /**
  * Shared Pi-estimate currency display formatter for ScopeLock.
  * Stored job, quote, allowance, change-order, and milestone amounts are USD-reference values.
@@ -65,4 +66,52 @@ export function preserveUnchangedAmount(
     return Math.max(options.min, parsed);
   }
   return parsed;
+}
+
+/** Stored Pi when present; otherwise convert an older row at the current rate. */
+export function storedOrConvertedPi(
+  stored: StoredPi | undefined,
+  referenceAmount: number,
+  piUsdRate: number | null | undefined,
+): number | null {
+  return stored ? stored.pi : usdRefToPiEstimate(referenceAmount, piUsdRate);
+}
+
+export function formatPiValue(
+  pi: number | null,
+  options?: { signed?: boolean; withEstimateTag?: boolean },
+): string {
+  if (pi === null || !Number.isFinite(pi)) return PI_ESTIMATE_UNAVAILABLE;
+  const abs = Math.abs(pi);
+  const sign = options?.signed ? (pi < 0 ? "-" : "+") : pi < 0 ? "-" : "";
+  return sign + abs.toFixed(2) + " Pi" + (options?.withEstimateTag ? " (est. at current rate)" : "");
+}
+
+export function formatStoredPi(
+  stored: StoredPi | undefined,
+  referenceAmount: number,
+  piUsdRate: number | null | undefined,
+  options?: { signed?: boolean; withEstimateTag?: boolean },
+): string {
+  if (stored) return formatPiValue(stored.pi, { signed: options?.signed });
+  return formatPiEstimate(referenceAmount, piUsdRate, options);
+}
+
+export function projectTotalPi(
+  winningQuote: { totalAmount: number; piAmounts?: { total: StoredPi } } | undefined,
+  additionalReferenceAmounts: number[],
+  piUsdRate: number | null | undefined,
+): number | null {
+  if (!winningQuote?.piAmounts) {
+    const total = (winningQuote?.totalAmount ?? 0) + additionalReferenceAmounts.reduce((sum, n) => sum + n, 0);
+    return usdRefToPiEstimate(Math.round(total * 100) / 100, piUsdRate);
+  }
+  let total = winningQuote.piAmounts.total.pi;
+  for (const amount of additionalReferenceAmounts) {
+    if (amount === 0) continue;
+    const converted = usdRefToPiEstimate(amount, piUsdRate);
+    if (converted === null) return null;
+    total += converted;
+  }
+  return Math.round((total + Number.EPSILON) * 100) / 100;
 }

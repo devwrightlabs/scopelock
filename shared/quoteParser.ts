@@ -1,4 +1,4 @@
-import { formatPiEstimate } from "./currencyDisplay.ts";
+import { formatPiEstimate, isValidPiUsdRate } from "./currencyDisplay.ts";
 import type {
   JobCategory,
   JobDomain,
@@ -493,6 +493,12 @@ export interface ParsedQuoteResult {
   warrantyText: string;
   timelineText: string;
   flags: QuoteFlag[];
+  /** Exact Pi values entered on each line item, parallel to lineItems. */
+  enteredPi?: {
+    lines: (number | null)[];
+    explicitTotal: number | null;
+    hasExplicitTotal: boolean;
+  };
 }
 
 function classifyLineItem(desc: string): QuoteLineItem["category"] {
@@ -505,12 +511,16 @@ function classifyLineItem(desc: string): QuoteLineItem["category"] {
   return "other";
 }
 
-export function parseQuoteText(rawText: string, category: JobCategory): ParsedQuoteResult {
+const PI_AMOUNT = /(?:^|[^a-z0-9.,])([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*(?:pi\b|π)/i;
+
+export function parseQuoteText(rawText: string, category: JobCategory, piUsdRate?: number | null): ParsedQuoteResult {
   const text = (rawText || "").trim();
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const lineItems: QuoteLineItem[] = [];
 
   let explicitTotal: number | null = null;
+  let explicitTotalPi: number | null = null;
+  const enteredLines: (number | null)[] = [];
   let warrantyText = "";
   let timelineText = "";
 
@@ -520,17 +530,26 @@ export function parseQuoteText(rawText: string, category: JobCategory): ParsedQu
     if (!warrantyText && /warranty|guarantee/.test(lower)) {
       warrantyText = line.replace(/^warranty\s*[:\-]\s*/i, "").trim();
     }
-    if (!timelineText && /timeline|duration|days?|hours?|completion|turnaround|schedule/.test(lower) && !/\$/.test(line)) {
+    if (!timelineText && /timeline|duration|days?|hours?|completion|turnaround|schedule/.test(lower) && !/\$/.test(line) && !(isValidPiUsdRate(piUsdRate) && PI_AMOUNT.test(line))) {
       timelineText = line.replace(/^(timeline|duration|schedule)\s*[:\-]\s*/i, "").trim();
     }
 
-    const moneyMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
+    const dollarMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
+    const piMatch = !dollarMatch && isValidPiUsdRate(piUsdRate) ? line.match(PI_AMOUNT) : null;
+    let moneyMatch: [string, string] | null = dollarMatch ? [dollarMatch[0], dollarMatch[1]] : null;
+    let linePi: number | null = null;
+    if (piMatch) {
+      linePi = Number(piMatch[1].replace(/,/g, ""));
+      moneyMatch = [piMatch[0].slice(piMatch[0].indexOf(piMatch[1])), piMatch[1]];
+    }
     if (moneyMatch) {
-      const amount = Number(moneyMatch[1].replace(/,/g, ""));
+      const entered = Number(moneyMatch[1].replace(/,/g, ""));
+      const amount = linePi !== null && isValidPiUsdRate(piUsdRate) ? linePi * piUsdRate : entered;
       if (!Number.isFinite(amount) || amount <= 0) continue;
 
       if (/^(grand\s+)?total\b|^estimate\s+total\b|^quote\s+total\b/i.test(lower)) {
         explicitTotal = amount;
+        explicitTotalPi = linePi;
         continue;
       }
 
@@ -546,6 +565,7 @@ export function parseQuoteText(rawText: string, category: JobCategory): ParsedQu
         category: classifyLineItem(desc),
         amount,
       });
+      enteredLines.push(linePi);
     }
   }
 
@@ -578,7 +598,11 @@ export function parseQuoteText(rawText: string, category: JobCategory): ParsedQu
     category
   );
 
+  const hasEnteredPi = explicitTotalPi !== null || enteredLines.some((value) => value !== null);
   return {
+    ...(hasEnteredPi
+      ? { enteredPi: { lines: enteredLines, explicitTotal: explicitTotalPi, hasExplicitTotal: explicitTotal !== null && explicitTotal > 0 } }
+      : {}),
     lineItems,
     partsTotal: Math.round(partsTotal * 100) / 100,
     laborTotal: Math.round(laborTotal * 100) / 100,
