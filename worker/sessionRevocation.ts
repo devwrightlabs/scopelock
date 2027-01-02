@@ -8,6 +8,7 @@ export interface SessionDenylist {
 
 export interface RevocationEnv extends AuthEnv {
   SESSION_DENYLIST?: SessionDenylist;
+  SESSION_REVOCATION?: string;
 }
 
 // Cloudflare KV rejects expirations less than 60 seconds after the write.
@@ -17,6 +18,16 @@ export class SessionRevocationUnavailable extends Error {
   constructor() {
     super("Session verification is temporarily unavailable. Your data is safe. Please try again.");
   }
+}
+
+export function requireDenylist(env: RevocationEnv): SessionDenylist | null {
+  if (env.SESSION_DENYLIST) return env.SESSION_DENYLIST;
+  if (env.SESSION_REVOCATION === "off") return null;
+  throw new SessionRevocationUnavailable();
+}
+
+export function sessionRevocationMode(env: RevocationEnv): "kv" | "off" {
+  return !env.SESSION_DENYLIST && env.SESSION_REVOCATION === "off" ? "off" : "kv";
 }
 
 export async function revocationKey(token: string, jti: string | null): Promise<string> {
@@ -48,8 +59,7 @@ interface ActiveCheck {
 const activeChecks = new Map<string, Set<ActiveCheck>>();
 
 export async function isSessionRevoked(env: RevocationEnv, token: string, jti: string | null): Promise<boolean> {
-  const kv = env.SESSION_DENYLIST;
-  // Until KV is provisioned, signed sessions continue to use their normal expiry.
+  const kv = requireDenylist(env);
   if (!kv) return false;
   const key = await revocationKey(token, jti);
   const cache = defaultCache();
@@ -119,8 +129,7 @@ export async function revokeRequestSessions(request: Request, env: RevocationEnv
     [...tokens].map(async (token) => {
       const session = await verifySessionToken(token, secret);
       if (!session) return;
-      const kv = env.SESSION_DENYLIST;
-      // Without KV, logout still expires the browser's session cookies.
+      const kv = requireDenylist(env);
       if (!kv) return;
       const key = await revocationKey(token, session.jti);
       try {

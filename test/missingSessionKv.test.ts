@@ -6,10 +6,12 @@ import type { WorkerEnv } from "../worker/routes.ts";
 import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import { cachedSessions } from "./helpers/sessionCache.ts";
 
+declare const process: { env: Record<string, string | undefined> };
+
 describe("Sessions without a KV binding", () => {
-  it("allows Pi sign-in, authenticated reads, and cookie logout", async () => {
+  it("no binding with SESSION_REVOCATION off falls back to signed sessions", async () => {
     const repo = new MemoryScopeLockRepo();
-    const env: WorkerEnv = { SESSION_SECRET: "test-secret", ALLOW_LOCAL_SANDBOX_AUTH: "false" };
+    const env: WorkerEnv = { SESSION_SECRET: "test-secret", ALLOW_LOCAL_SANDBOX_AUTH: "false", SESSION_REVOCATION: process.env.SESSION_REVOCATION };
     const fetcher: typeof fetch = async () => Response.json({ uid: "pi_uid_42", username: "pioneer_real" });
     const call = (path: string, init: RequestInit = {}, target = env) =>
       handleFetch(new Request("https://scopelock.test" + path, init), target, { repo, fetcher });
@@ -49,16 +51,14 @@ describe("Sessions without a KV binding", () => {
     expect(await (await call("/api/auth/me")).json()).toEqual({ user: null });
     expect((await call("/api/jobs")).status).toBe(401);
 
-    // Adding the binding enables server-side revocation.
-    const bound: WorkerEnv = { ...env, SESSION_DENYLIST: memoryDenylist() };
-    expect((await call("/api/jobs", { headers: { Cookie: cookie } }, bound)).status).toBe(200);
-    expect((await call("/api/auth/logout", { method: "POST", headers: { Cookie: cookie } }, bound)).status).toBe(200);
-    expect((await call("/api/jobs", { headers: { Cookie: cookie } }, bound)).status).toBe(401);
+    const health = await call("/api/health");
+    expect(health.status).toBe(200);
+    expect(await health.json()).toMatchObject({ revocation: "off" });
   });
 
-  it("allows sandbox sign-in and logout without a KV binding", async () => {
+  it("allows sandbox sign-in and logout without a KV binding when revocation is off", async () => {
     const repo = new MemoryScopeLockRepo();
-    const env: WorkerEnv = { SESSION_SECRET: "test-secret", ALLOW_LOCAL_SANDBOX_AUTH: "true" };
+    const env: WorkerEnv = { SESSION_SECRET: "test-secret", ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_REVOCATION: process.env.SESSION_REVOCATION };
     const login = await handleFetch(new Request("https://scopelock.test/api/auth/demo", { method: "POST", body: "{}" }), env, { repo });
     expect(login.status).toBe(200);
     const { sessionToken } = (await login.json()) as { sessionToken: string };
@@ -67,4 +67,70 @@ describe("Sessions without a KV binding", () => {
     const logout = await handleFetch(new Request("https://scopelock.test/api/auth/logout", { method: "POST", headers }), env, { repo });
     expect(logout.status).toBe(200);
   });
+
+    it("no binding and no flag fails closed with 503", async () => {
+    expect(process.env.SESSION_REVOCATION).toBe("off");
+    const repo = new MemoryScopeLockRepo();
+    const user = await repo.upsertUser("pi_uid_42", "pioneer_real");
+    const token = await createSessionToken(user, "test-secret");
+    const fetcher = vi.fn<typeof fetch>(async () => Response.json({ uid: "pi_uid_42", username: "pioneer_real" }));
+
+    for (const flag of [undefined, "", "on", "OFF"]) {
+      const env: WorkerEnv = {
+        SESSION_SECRET: "test-secret",
+        ALLOW_LOCAL_SANDBOX_AUTH: "true",
+        ...(flag === undefined ? {} : { SESSION_REVOCATION: flag }),
+      };
+      const call = (path: string, init: RequestInit = {}) =>
+        handleFetch(new Request("https://scopelock.test" + path, init), env, { repo, fetcher });
+      const post = (body: unknown, headers: Record<string, string> = {}) => ({
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+
+      expect((await call("/api/auth/pi", post({ accessToken: "valid_pi_token" }))).status).toBe(503);
+      expect((await call("/api/auth/demo", post({}))).status).toBe(503);
+      const bearer = { Authorization: "Bearer " + token };
+      expect((await call("/api/jobs", { headers: bearer })).status).toBe(503);
+      expect((await call("/api/jobs", { headers: { Cookie: "scopelock_session=" + token } })).status).toBe(503);
+      expect((await call("/api/auth/me", { headers: bearer })).status).toBe(503);
+      const logout = await call("/api/auth/logout", post({}, bearer));
+      expect(logout.status).toBe(503);
+      expect(logout.headers.getSetCookie()).toEqual([]);
+
+      const health = await call("/api/health");
+      expect(health.status).toBe(200);
+      expect(await health.json()).toMatchObject({ revocation: "kv" });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("binding present enforces revocation even when SESSION_REVOCATION is off", async () => {
+    for (const flag of [undefined, "off"]) {
+      cachedSessions.clear();
+      const repo = new MemoryScopeLockRepo();
+      const kv = memoryDenylist();
+      const env: WorkerEnv = {
+        SESSION_SECRET: "test-secret",
+        ALLOW_LOCAL_SANDBOX_AUTH: "true",
+        SESSION_DENYLIST: kv,
+        ...(flag === undefined ? {} : { SESSION_REVOCATION: flag }),
+      };
+      const call = (path: string, init: RequestInit = {}) =>
+        handleFetch(new Request("https://scopelock.test" + path, init), env, { repo });
+      const login = await call("/api/auth/demo", { method: "POST", body: "{}" });
+      expect(login.status).toBe(200);
+      const { sessionToken } = (await login.json()) as { sessionToken: string };
+      const headers = { Authorization: "Bearer " + sessionToken };
+
+      expect(await (await call("/api/health")).json()).toMatchObject({ revocation: "kv" });
+      expect((await call("/api/jobs", { headers })).status).toBe(200);
+      expect((await call("/api/auth/logout", { method: "POST", headers })).status).toBe(200);
+      expect(kv.entries.size).toBe(1);
+      expect((await call("/api/jobs", { headers })).status).toBe(401);
+      expect(await (await call("/api/auth/me", { headers: { Cookie: "scopelock_session=" + sessionToken } })).json()).toEqual({ user: null });
+    }
+  });
+
 });
