@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { JobBundle, ProgressPhoto, PunchItem } from "../../shared/types.ts";
@@ -23,11 +24,11 @@ export function ProgressPunch({
 }: ProgressPunchProps) {
   const actions = useActions();
   const { job, photos, punchItems } = bundle;
-  const [stage, setStage] = useState<"before" | "during" | "after">("before");
-  const [caption, setCaption] = useState("");
-  const [photoData, setPhotoData] = useState<string | null>(null);
-  const [newPunchTitle, setNewPunchTitle] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useJobState<"before" | "during" | "after">(bundle.job.id, "before");
+  const [caption, setCaption] = useJobState(bundle.job.id, "");
+  const [photoData, setPhotoData] = useJobState<string | null>(bundle.job.id, null);
+  const [newPunchTitle, setNewPunchTitle] = useJobState(bundle.job.id, "");
+  const [busy, setBusy] = useJobState(bundle.job.id, false);
 
   const openCount = punchItems.filter((p) => p.status === "open").length;
 
@@ -142,8 +143,8 @@ export function ProgressPunch({
 
         {photos.length > 0 && (
           <div className="stack" style={{ marginTop: 6 }}>
-            {photos.map((p: ProgressPhoto) => (
-              <div key={p.id} style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 10 }} className="stack">
+            {photos.map((p: ProgressPhoto, idx) => (
+              <div key={idx} style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 10 }} className="stack">
                 <div className="row-between">
                   <span className="badge badge-info">{p.stage.toUpperCase()}</span>
                   <span className="tiny">{new Date(p.takenAt).toLocaleString()}</span>
@@ -189,7 +190,7 @@ export function ProgressPunch({
         <div className="stack">
           {punchItems.map((item, idx) => (
             <div
-              key={item.id}
+              key={idx}
               style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 12 }}
               className="stack"
               data-testid={"punch-item-" + idx}

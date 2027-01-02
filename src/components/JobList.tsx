@@ -12,6 +12,7 @@ interface JobListProps {
   onRetry: () => void;
   onSelectJob: (jobId: string) => void;
   hidden?: boolean;
+  signedOut?: boolean;
   onCreateJob: (payload: {
     title: string;
     domain: JobDomain;
@@ -31,6 +32,7 @@ export function JobList({
   onSelectJob,
   onCreateJob,
   hidden = false,
+  signedOut = false,
 }: JobListProps) {
   const actions = useActions();
   const [showCreate, setShowCreate] = useState(false);
@@ -48,6 +50,31 @@ export function JobList({
   const [asset, setAsset] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [formErr, setFormErr] = useState<string | null>(null);
+  const [createMounted, setCreateMounted] = useState(false);
+  const [cardSlots, setCardSlots] = useState(0);
+  const [listMounted, setListMounted] = useState(false);
+  const [hasPagination, setHasPagination] = useState(false);
+  const [wasSignedOut, setWasSignedOut] = useState(signedOut);
+
+  // Signing out clears private content while retaining the empty card elements for reuse.
+  if (signedOut !== wasSignedOut) {
+    setWasSignedOut(signedOut);
+    if (signedOut) {
+      setShowCreate(false);
+      setPage(0);
+      setDomain("home");
+      setCategory("plumbing");
+      setTitle("");
+      setAsset("");
+      setFormErr(null);
+    }
+  }
+  if (!signedOut && !loading && jobs.length > 0) {
+    if (jobPage.visible.length > cardSlots) setCardSlots(jobPage.visible.length);
+    if (!listMounted) setListMounted(true);
+  }
+  if (showCreate && !createMounted) setCreateMounted(true);
+  if (!signedOut && !loading && jobPage.pageCount > 1 && !hasPagination) setHasPagination(true);
 
   const categories = domain === "home" ? HOME_CATS : AUTO_CATS;
 
@@ -93,12 +120,12 @@ export function JobList({
           onClick={() => setShowCreate((v) => !v)}
           data-testid="new-job-toggle-btn"
         >
-          {showCreate ? "Close" : "+ New Job"}
+          {showCreate && !signedOut ? "Close" : "+ New Job"}
         </button>
       </div>
 
-      {showCreate && (
-        <form className="card stack" onSubmit={actions.submit("create-job", "Could not create the job.", handleSubmit)} data-testid="create-job-form">
+      {(showCreate || createMounted) && (
+        <form hidden={!showCreate || signedOut} className="card stack" onSubmit={actions.submit("create-job", "Could not create the job.", handleSubmit)} data-testid="create-job-form">
           <div className="h2" style={{ margin: 0 }}>Start a Protected Job</div>
           <div className="grid-2">
             <button
@@ -139,7 +166,7 @@ export function JobList({
               id="job-title"
               className="input"
               placeholder={domain === "home" ? "e.g., 50-Gal Water Heater Replacement" : "e.g., Front & Rear Brake Pads + Rotors"}
-              value={title}
+              value={signedOut ? "" : title}
               onChange={(e) => setTitle(e.target.value)}
               data-testid="job-title-input"
             />
@@ -151,12 +178,12 @@ export function JobList({
               id="job-asset"
               className="input"
               placeholder={domain === "home" ? "e.g., 412 Oak St - Garage" : "e.g., 2021 Honda CR-V"}
-              value={asset}
+              value={signedOut ? "" : asset}
               onChange={(e) => setAsset(e.target.value)}
             />
           </div>
 
-          {formErr && <div className="alert alert-high">{formErr}</div>}
+          {formErr && !signedOut && <div className="alert alert-high">{formErr}</div>}
 
           <button type="submit" className="btn btn-primary btn-full" disabled={submitting} data-testid="create-job-submit">
             {submitting ? "Creating Job..." : "Create Job & Open Quote X-Ray"}
@@ -164,57 +191,61 @@ export function JobList({
         </form>
       )}
 
-      {error && <ErrorBanner message={error} onRetry={onRetry} />}
+      {error && !signedOut && <ErrorBanner message={error} onRetry={onRetry} />}
 
-      {loading ? (
-        <LoadingSkeleton lines={3} />
-      ) : jobs.length === 0 ? (
+      <div className="loading-slot" hidden={!loading || signedOut}><LoadingSkeleton lines={3} /></div>
+      {!loading && !signedOut && jobs.length === 0 && (
         <EmptyState
           title="No repair jobs yet"
           description="Create your first Home or Auto repair job to compare 2-5 quotes side by side and catch hidden add-ons before you sign."
           actionLabel="Start Your First Job"
           onAction={() => setShowCreate(true)}
         />
-      ) : (
-        <div className="stack">
-          {jobPage.visible.map((job) => (
+      )}
+      {(listMounted || (!loading && !signedOut && jobs.length > 0)) && (
+        <div className="stack" hidden={signedOut || loading || jobs.length === 0}>
+          {Array.from({ length: Math.max(cardSlots, loading || signedOut ? 0 : jobPage.visible.length) }, (_, index) => {
+            const job = signedOut || loading ? undefined : jobPage.visible[index];
+            return (
             <button
-              key={job.id}
+              key={index}
               type="button"
               className="card stack"
+              hidden={!job}
               style={{ textAlign: "left", cursor: "pointer", gap: 6 }}
-              onClick={() => onSelectJob(job.id)}
-              data-testid={"job-card-" + job.id}
+              onClick={() => { if (job) onSelectJob(job.id); }}
+              data-testid={job ? "job-card-" + job.id : undefined}
             >
               <div className="row-between" style={{ width: "100%" }}>
-                <span className="h2" style={{ margin: 0 }}>{job.title}</span>
+                <span className="h2" style={{ margin: 0 }}>{job ? job.title : " "}</span>
                 <span
                   className={
-                    "badge " +
-                    (job.status === "locked" || job.status === "completed"
-                      ? "badge-ok"
-                      : job.status === "in_progress"
-                      ? "badge-info"
-                      : "badge-medium")
+                    job && (job.status === "locked" || job.status === "completed")
+                      ? "badge badge-ok"
+                      : job?.status === "in_progress"
+                      ? "badge badge-info"
+                      : "badge badge-medium"
                   }
                 >
-                  {job.status.replace("_", " ")}
+                  {job ? job.status.replace("_", " ") : " "}
                 </span>
               </div>
               <div className="row" style={{ gap: 6 }}>
                 <span className="badge badge-neutral">
-                  {job.domain.toUpperCase()} • {CATEGORY_TEMPLATES[job.category]?.label || job.category}
+                  {job ? job.domain.toUpperCase() + " • " + (CATEGORY_TEMPLATES[job.category]?.label || job.category) : " "}
                 </span>
-                <span className="badge badge-neutral">Scope v{job.scopeVersion}</span>
-                {job.shieldUnlocked && <span className="badge badge-ok">Shield Active</span>}
+                <span className="badge badge-neutral">{job ? "Scope v" + job.scopeVersion : " "}</span>
+                <span className="badge badge-ok" hidden={!job?.shieldUnlocked}>{job?.shieldUnlocked ? "Shield Active" : " "}</span>
               </div>
-              {job.propertyOrVehicle && <div className="tiny">{job.propertyOrVehicle}</div>}
+              <div className="tiny" hidden={!job?.propertyOrVehicle}>{job?.propertyOrVehicle || " "}</div>
             </button>
-          ))}
-          {jobPage.pageCount > 1 && (
-            <nav className="card stack" aria-label="Job list pages" data-testid="job-list-pagination">
+            );
+          })}
+          {(hasPagination || (!signedOut && !loading && jobPage.pageCount > 1)) && (
+            <nav className="card stack" aria-label="Job list pages" data-testid="job-list-pagination"
+              hidden={signedOut || loading || jobPage.pageCount <= 1}>
               <div className="tiny" aria-live="polite" style={{ textAlign: "center" }}>
-                Showing {jobPage.start + 1}–{jobPage.end} of {jobs.length} jobs
+                {signedOut || loading ? "" : "Showing " + (jobPage.start + 1) + "–" + jobPage.end + " of " + jobs.length + " jobs"}
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) minmax(0, 1fr)", gap: 8 }}>
                 <button

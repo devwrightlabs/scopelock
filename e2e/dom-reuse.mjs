@@ -70,11 +70,37 @@ export async function verifyDomReuse(browser, baseUrl, screenshotDir) {
     await page.getByTestId("jobs-prev-page").click();
     await page.getByText("Showing 1–8 of 10 jobs", { exact: true }).waitFor({ state: "visible" });
 
+    await cards.first().click();
+    await page.getByTestId("tab-xray").waitFor({ state: "visible" });
+    const quoteView = await page.getByTestId("toggle-add-quote-btn").elementHandle();
+    await page.getByTestId("tab-protect").click();
+    await page.getByTestId("tab-xray").click();
+    assert(await quoteView.evaluate((el) => el.isConnected), "returning to a job tab reuses its view");
+
+    await page.getByRole("button", { name: "All Jobs", exact: true }).click();
+    await page.getByTestId("job-card-" + all.jobs[1].id).click();
+    await page.locator("main:visible h1").filter({ hasText: all.jobs[1].title }).waitFor({ state: "visible" });
+    assert(await quoteView.evaluate((el) => el.isConnected), "opening another job reuses the quote view");
+
+    const beforeSignOut = await cards.first().elementHandle();
     await page.getByRole("button", { name: "Sign Out", exact: true }).click();
     await page.getByTestId("sign-in-pi-btn").waitFor({ state: "visible" });
     assert.equal(await cards.count(), 0, "signing out removes all private job cards");
     assert(!(await page.locator("body").textContent()).includes("Pagination job "), "signing out removes private job text");
+    const signedOutMarkup = await page.locator("body").evaluate((el) => el.outerHTML);
+    assert(!signedOutMarkup.includes(all.jobs[1].id), "signing out removes private job identifiers");
+    assert.equal(await page.locator("main:visible").count(), 0, "signing out hides job details");
     assert(await home.evaluate((el) => el.isConnected && el === document.querySelector('[data-testid="sign-in-pi-btn"]')), "homepage is reused after signing out");
+    await page.getByTestId("sign-in-pi-btn").click();
+    await cards.first().waitFor({ state: "visible" });
+    assert(await quoteView.evaluate((el) => !el.isConnected || Boolean(el.closest("main[hidden]"))),
+      "signing back in does not reopen the previous private job details");
+    assert(await beforeSignOut.evaluate((el) => el.isConnected && el === document.querySelector('[data-testid^="job-card-"]')),
+      "signing back in reuses the cleared job card");
+    await page.getByRole("button", { name: "Sign Out", exact: true }).click();
+    await page.getByTestId("sign-in-pi-btn").waitFor({ state: "visible" });
+    assert.equal(await cards.count(), 0);
+    assert(!(await page.locator("body").textContent()).includes("Pagination job "));
     assert.deepEqual(errors, []);
     console.log("  [OK] job pagination, reused homepage and job list, private data removed on sign-out");
   } finally {

@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { Job, Milestone, Quote, User } from "../../shared/types.ts";
@@ -50,11 +51,11 @@ export function PegPayPanel({
 }: PegPayPanelProps) {
   const actions = useActions();
   const validRate = isValidPiUsdRate(piUsdRate) ? piUsdRate : null;
-  const [msTitle, setMsTitle] = useState("Final Walk-Through Release");
-  const [msAmount, setMsAmount] = useState(String(winningQuote?.totalAmount || 500));
-  const [msHandle, setMsHandle] = useState(winningQuote?.contractorPiUsername || "harborline_mech");
-  const [txInputs, setTxInputs] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
+  const [msTitle, setMsTitle] = useJobState(job.id, "Final Walk-Through Release");
+  const [msAmount, setMsAmount] = useJobState(job.id, String(winningQuote?.totalAmount || 500));
+  const [msHandle, setMsHandle] = useJobState(job.id, winningQuote?.contractorPiUsername || "harborline_mech");
+  const [txInputs, setTxInputs] = useJobState<Record<string, string>>(job.id, {});
+  const [busy, setBusy] = useJobState(job.id, false);
 
   const handleUnlock = async (offerId: "project_shield" | "pro_contractor") => {
     setBusy(true);
@@ -182,7 +183,7 @@ export function PegPayPanel({
           </button>
         </form>
 
-        {milestones.map((m) => {
+        {milestones.map((m, idx) => {
           const card = validRate
             ? buildDirectPaymentRequestCard({
                 contractorPiUsername: m.contractorPiUsername,
@@ -195,7 +196,7 @@ export function PegPayPanel({
           const displayPi = formatPiEstimate(m.amountUsd, validRate, { withEstimateTag: true });
           return (
             <div
-              key={m.id}
+              key={idx}
               style={{ border: "1px solid #cbd5e1", borderRadius: 12, padding: 12, background: "#f8fafc" }}
               className="stack"
               data-testid={"milestone-card-" + m.id}

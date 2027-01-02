@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
 import { localStore } from "../lib/storage.ts";
@@ -30,12 +31,12 @@ export function FinalPaymentWarranty({
   const actions = useActions();
   const check = useMemo(() => paymentReleaseCheck(bundle), [bundle]);
   const key = "scopelock-warranty-" + bundle.job.id;
-  const [record, setRecord] = useState<WarrantyRecord | null>(null);
-  const [completedOn, setCompletedOn] = useState("");
-  const [months, setMonths] = useState("12");
-  const [note, setNote] = useState("");
-  const [error, setError] = useState("");
-  const [loaded, setLoaded] = useState(false);
+  const [record, setRecord] = useJobState<WarrantyRecord | null>(bundle.job.id, null);
+  const [completedOn, setCompletedOn] = useJobState(bundle.job.id, "");
+  const [months, setMonths] = useJobState(bundle.job.id, "12");
+  const [note, setNote] = useJobState(bundle.job.id, "");
+  const [error, setError] = useJobState(bundle.job.id, "");
+  const [loaded, setLoaded] = useJobState(bundle.job.id, false);
 
   useEffect(() => {
     try {
@@ -160,15 +161,15 @@ export function FinalPaymentWarranty({
         )}
         {check.isLocked && check.openPunch.length > 0 && (
           <ul>
-            {check.openPunch.map((item) => (
-              <li key={item.id}>Open punch: {item.title}</li>
+            {check.openPunch.map((item, idx) => (
+              <li key={idx}>Open punch: {item.title}</li>
             ))}
           </ul>
         )}
         {check.isLocked && check.pendingOrders.length > 0 && (
           <ul>
-            {check.pendingOrders.map((co) => (
-              <li key={co.id}>Pending change order {co.coNumber}: {co.description}</li>
+            {check.pendingOrders.map((co, idx) => (
+              <li key={idx}>Pending change order {co.coNumber}: {co.description}</li>
             ))}
           </ul>
         )}
@@ -245,8 +246,8 @@ export function FinalPaymentWarranty({
         )}
         {record && record.callbacks.length > 0 && (
           <ul>
-            {record.callbacks.map((cb) => (
-              <li key={cb.id}>
+            {record.callbacks.map((cb, idx) => (
+              <li key={idx}>
                 <strong>{cb.date}</strong> — {cb.note}
               </li>
             ))}

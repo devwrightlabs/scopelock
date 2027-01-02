@@ -1,3 +1,4 @@
+import { useJobState } from "../lib/useJobState.ts";
 import { useActions } from "./Actions.tsx";
 import { useEffect, useState } from "react";
 import type { Job, Quote, ScopeDefinition, ScopeVersionRecord } from "../../shared/types.ts";
@@ -33,30 +34,30 @@ export function ScopeKit({
   const winningQuote = quotes.find((q) => q.id === job.winningQuoteId) || quotes[0];
   const outliers = detectPartsMarkupOutliers(quotes);
 
-  const [includedText, setIncludedText] = useState(job.scope.included.join("\n"));
-  const [excludedText, setExcludedText] = useState(job.scope.excluded.join("\n"));
-  const [maxRevisions, setMaxRevisions] = useState(String(job.scope.maxRevisions));
-  const [revisionsUsed, setRevisionsUsed] = useState(String(job.scope.revisionsUsed));
+  const [includedText, setIncludedText] = useJobState(job.id, job.scope.included.join("\n"));
+  const [excludedText, setExcludedText] = useJobState(job.id, job.scope.excluded.join("\n"));
+  const [maxRevisions, setMaxRevisions] = useJobState(job.id, String(job.scope.maxRevisions));
+  const [revisionsUsed, setRevisionsUsed] = useJobState(job.id, String(job.scope.revisionsUsed));
   const initialAllowanceCap = String(job.scope.allowanceCapUsd);
   const initialAllowanceUsed = String(job.scope.allowanceUsedUsd);
-  const [allowanceCap, setAllowanceCap] = useState(initialAllowanceCap);
-  const [allowanceUsed, setAllowanceUsed] = useState(initialAllowanceUsed);
+  const [allowanceCap, setAllowanceCap] = useJobState(job.id, initialAllowanceCap);
+  const [allowanceUsed, setAllowanceUsed] = useJobState(job.id, initialAllowanceUsed);
 
   useEffect(() => {
     setAllowanceCap(String(job.scope.allowanceCapUsd));
     setAllowanceUsed(String(job.scope.allowanceUsedUsd));
   }, [job.id, job.scopeVersion, job.scope.allowanceCapUsd, job.scope.allowanceUsedUsd]);
-  const [warrantyTerms, setWarrantyTerms] = useState(job.scope.warrantyTerms);
-  const [timelineTerms, setTimelineTerms] = useState(job.scope.timelineTerms);
+  const [warrantyTerms, setWarrantyTerms] = useJobState(job.id, job.scope.warrantyTerms);
+  const [timelineTerms, setTimelineTerms] = useJobState(job.id, job.scope.timelineTerms);
 
-  const [licenseNumber, setLicenseNumber] = useState(winningQuote?.licenseNumber || "");
-  const [insuranceExpiry, setInsuranceExpiry] = useState(winningQuote?.insuranceExpiry || "");
+  const [licenseNumber, setLicenseNumber] = useJobState(job.id, winningQuote?.licenseNumber || "");
+  const [insuranceExpiry, setInsuranceExpiry] = useJobState(job.id, winningQuote?.insuranceExpiry || "");
 
-  const [ownerSigner, setOwnerSigner] = useState(job.ownerSignedName || ownerUsername);
-  const [contractorSigner, setContractorSigner] = useState(
+  const [ownerSigner, setOwnerSigner] = useJobState(job.id, job.ownerSignedName || ownerUsername);
+  const [contractorSigner, setContractorSigner] = useJobState(job.id,
     job.contractorSignedName || winningQuote?.contractorName || ""
   );
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useJobState(job.id, false);
 
   const handleCopyScript = async (text: string, name: string) => {
     try {
@@ -132,11 +133,11 @@ export function ScopeKit({
         {quotes.length === 0 ? (
           <div className="muted">Add at least one quote in X-Ray to auto-generate tailored clarifying questions.</div>
         ) : (
-          quotes.map((q) => {
+          quotes.map((q, idx) => {
             const outlier = outliers.find((o) => o.quoteId === q.id);
             const script = buildNegotiationScript(q.contractorName, job.title, q.flags, outlier, piUsdRate);
             return (
-              <div key={q.id} className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10, border: "1px solid #e2e8f0" }}>
+              <div key={idx} className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10, border: "1px solid #e2e8f0" }}>
                 <div className="row-between">
                   <strong style={{ fontSize: 13.5 }}>{q.contractorName}</strong>
                   <button

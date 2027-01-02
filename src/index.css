@@ -2,8 +2,12 @@
   box-sizing: border-box;
 }
 
-.main-pad[hidden] {
-  display: none;
+[hidden] {
+  display: none !important;
+}
+
+.loading-slot {
+  display: contents;
 }
 
 :root {
