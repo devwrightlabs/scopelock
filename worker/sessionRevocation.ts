@@ -26,8 +26,9 @@ export function requireDenylist(env: RevocationEnv): SessionDenylist | null {
   throw new SessionRevocationUnavailable();
 }
 
-export function sessionRevocationMode(env: RevocationEnv): "kv" | "off" {
-  return !env.SESSION_DENYLIST && env.SESSION_REVOCATION === "off" ? "off" : "kv";
+export function sessionRevocationMode(env: RevocationEnv): "kv" | "off" | "kv-missing" {
+  if (env.SESSION_DENYLIST) return "kv";
+  return env.SESSION_REVOCATION === "off" ? "off" : "kv-missing";
 }
 
 export async function revocationKey(token: string, jti: string | null): Promise<string> {

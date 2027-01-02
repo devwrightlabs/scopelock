@@ -99,11 +99,21 @@ describe("Sessions without a KV binding", () => {
       expect(logout.status).toBe(503);
       expect(logout.headers.getSetCookie()).toEqual([]);
 
-      const health = await call("/api/health");
-      expect(health.status).toBe(200);
-      expect(await health.json()).toMatchObject({ revocation: "kv" });
     }
     expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("health reports kv-missing when there is no binding and no off flag", async () => {
+    const repo = new MemoryScopeLockRepo();
+    for (const flag of [undefined, "", "on", "OFF"]) {
+      const env: WorkerEnv = {
+        SESSION_SECRET: "test-secret",
+        ...(flag === undefined ? {} : { SESSION_REVOCATION: flag }),
+      };
+      const health = await handleFetch(new Request("https://scopelock.test/api/health"), env, { repo });
+      expect(health.status).toBe(200);
+      expect(await health.json()).toMatchObject({ revocation: "kv-missing" });
+    }
   });
 
   it("binding present enforces revocation even when SESSION_REVOCATION is off", async () => {
