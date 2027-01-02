@@ -1,3 +1,4 @@
+import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { Job, JobCategory, JobDomain } from "../../shared/types.ts";
 import { CATEGORY_TEMPLATES } from "../../shared/quoteParser.ts";
@@ -28,6 +29,7 @@ export function JobList({
   onSelectJob,
   onCreateJob,
 }: JobListProps) {
+  const actions = useActions();
   const [showCreate, setShowCreate] = useState(false);
   const [domain, setDomain] = useState<JobDomain>("home");
   const [category, setCategory] = useState<JobCategory>("plumbing");
@@ -61,8 +63,6 @@ export function JobList({
       setTitle("");
       setAsset("");
       setShowCreate(false);
-    } catch (err) {
-      setFormErr((err as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -86,7 +86,7 @@ export function JobList({
       </div>
 
       {showCreate && (
-        <form className="card stack" onSubmit={handleSubmit} data-testid="create-job-form">
+        <form className="card stack" onSubmit={actions.submit("create-job", "Could not create the job.", handleSubmit)} data-testid="create-job-form">
           <div className="h2" style={{ margin: 0 }}>Start a Protected Job</div>
           <div className="grid-2">
             <button

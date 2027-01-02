@@ -1,3 +1,5 @@
+import { localStore } from "./storage.ts";
+import { ApiError } from "./actions.ts";
 import type {
   ChangeOrder,
   ContractorLink,
@@ -13,15 +15,34 @@ import type {
   User,
 } from "../../shared/types.ts";
 
-let sessionToken: string | null =
-  typeof window !== "undefined" ? window.localStorage.getItem("scopelock_token") : null;
+const SIGNED_OUT_KEY = "scopelock_signed_out";
+
+let locallySignedOut = localStore.getItem(SIGNED_OUT_KEY) === "1";
+let sessionToken: string | null = locallySignedOut ? null : localStore.getItem("scopelock_token");
+
+// Tokens here are held only in memory for the server sign-out request.
+let logoutSession: { token: string | null } | null = null;
+let retrySession: { token: string | null } | null = null;
+let logoutRequest: Promise<void> | null = null;
 
 export function setSessionToken(token: string | null): void {
   sessionToken = token;
-  if (typeof window !== "undefined") {
-    if (token) window.localStorage.setItem("scopelock_token", token);
-    else window.localStorage.removeItem("scopelock_token");
+  if (token) {
+    localStore.setItem("scopelock_token", token);
+    locallySignedOut = false;
+    retrySession = null;
+    localStore.removeItem(SIGNED_OUT_KEY);
+  } else {
+    localStore.removeItem("scopelock_token");
   }
+}
+
+export function clearLocalSession(): void {
+  logoutSession = { token: sessionToken ?? (locallySignedOut ? null : localStore.getItem("scopelock_token")) };
+  retrySession = null;
+  locallySignedOut = true;
+  setSessionToken(null);
+  localStore.setItem(SIGNED_OUT_KEY, "1");
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
@@ -33,13 +54,36 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
     headers: { ...headers, ...(init?.headers as Record<string, string> | undefined) },
-    credentials: "include",
+    // The HttpOnly cookie may remain if the server sign-out failed.
+    credentials: locallySignedOut ? "omit" : "include",
   });
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error || "Request failed (" + res.status + ")");
+    throw new ApiError(data.error || "Request failed (" + res.status + ")", res.status);
   }
   return data;
+}
+
+async function sendLogout(token: string | null): Promise<void> {
+  const request = (async () => {
+    const res = await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        ...(token ? { Authorization: "Bearer " + token } : {}),
+      },
+      credentials: "include",
+    });
+    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    if (!res.ok) throw new ApiError(data.error || "Request failed (" + res.status + ")", res.status);
+  })();
+  const settled = request.then(() => undefined, () => undefined);
+  logoutRequest = settled;
+  try {
+    await request;
+  } finally {
+    if (logoutRequest === settled) logoutRequest = null;
+  }
 }
 
 export const api = {
@@ -49,6 +93,7 @@ export const api = {
   me: () => apiFetch<{ user: User | null }>("/api/auth/me"),
 
   signInWithPi: async (accessToken: string) => {
+    if (logoutRequest) await logoutRequest;
     const res = await apiFetch<{ user: User; sessionToken: string }>("/api/auth/pi", {
       method: "POST",
       body: JSON.stringify({ accessToken }),
@@ -58,6 +103,7 @@ export const api = {
   },
 
   signInSandboxDemo: async (username = "pioneer_homeowner") => {
+    if (logoutRequest) await logoutRequest;
     const res = await apiFetch<{ user: User; sessionToken: string }>("/api/auth/demo", {
       method: "POST",
       body: JSON.stringify({ username }),
@@ -67,8 +113,27 @@ export const api = {
   },
 
   logout: async () => {
-    await apiFetch<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
-    setSessionToken(null);
+    if (!logoutSession) clearLocalSession();
+    const previous = logoutSession;
+    logoutSession = null;
+    const token = previous?.token ?? null;
+    try {
+      await sendLogout(token);
+    } catch (error) {
+      if (locallySignedOut) retrySession = { token };
+      throw error;
+    }
+  },
+
+  retryLogout: async () => {
+    const previous = retrySession;
+    retrySession = null;
+    if (!previous) return;
+    try {
+      await sendLogout(previous.token);
+    } finally {
+      retrySession = null;
+    }
   },
 
   listJobs: () => apiFetch<{ jobs: Job[] }>("/api/jobs"),

@@ -2,18 +2,14 @@ import { ScopeLockLogo } from "./Logo.tsx";
 
 interface HomepageProps {
   signingIn: boolean;
-  authError: string | null;
   localSandboxAuth: boolean;
   onSignInWithPi: () => void;
-  onRetryClearError: () => void;
 }
 
 export function Homepage({
   signingIn,
-  authError,
   localSandboxAuth,
   onSignInWithPi,
-  onRetryClearError,
 }: HomepageProps) {
   return (
     <div className="main-pad" style={{ paddingTop: 18 }}>
@@ -33,15 +29,6 @@ export function Homepage({
         <p style={{ margin: 0, fontSize: 14.5, color: "#cbd5e1", lineHeight: 1.5 }}>
           Compare 2-5 contractor or mechanic quotes side by side, catch missing permits and parts markups before you sign, lock every extra into a 15-second photo Change Order, and export a small-claims-ready PDF pack in one tap.
         </p>
-
-        {authError && (
-          <div className="alert alert-high" role="alert">
-            <span>{authError}</span>
-            <button type="button" className="btn btn-secondary" onClick={onRetryClearError}>
-              Dismiss
-            </button>
-          </div>
-        )}
 
         <button
           type="button"

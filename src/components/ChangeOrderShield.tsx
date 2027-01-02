@@ -1,3 +1,4 @@
+import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote, ScopeVersionRecord } from "../../shared/types.ts";
 import { ChangeRequestComparisonPanel } from "./ChangeRequestComparison.tsx";
@@ -54,6 +55,7 @@ export function ChangeOrderShield({
   onOpenSharePath,
   onNotify,
 }: ChangeOrderShieldProps) {
+  const actions = useActions();
   const creditCheckTotal = currentProjectTotal(job, quotes, changeOrders);
   const scopeLocked = isScopeLockedForTotals(job, quotes, changeOrders);
   const recordedWinningQuote = selectedWinningQuote(job, quotes);
@@ -169,7 +171,7 @@ export function ChangeOrderShield({
           <button
             type="button"
             className="btn btn-primary"
-            onClick={() => onCreateLink(linkLabel)}
+            onClick={actions.bind("create-contractor-link", "Could not create the contractor link.", () => onCreateLink(linkLabel))}
             data-testid="create-contractor-link-btn"
           >
             Generate Link
@@ -213,7 +215,7 @@ export function ChangeOrderShield({
                   </div>
                 </div>
                 {!l.revoked && (
-                  <button type="button" className="btn btn-secondary" onClick={() => onRevokeLink(l.id)}>
+                  <button type="button" className="btn btn-secondary" onClick={actions.bind("revoke-link-" + l.id, "Could not revoke the contractor link.", () => onRevokeLink(l.id))}>
                     Revoke
                   </button>
                 )}
@@ -241,7 +243,7 @@ export function ChangeOrderShield({
         </div>
 
         {showDraft && (
-          <form className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10 }} onSubmit={handleSubmitDraft}>
+          <form className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10 }} onSubmit={actions.submit("save-change-order", "Could not save the change order.", handleSubmitDraft)}>
             <div className="field">
               <label htmlFor="co-desc">Extra Work Description</label>
               <input id="co-desc" className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g., Replace corroded shutoff manifold" />
@@ -262,7 +264,7 @@ export function ChangeOrderShield({
               </div>
             </div>
             <div className="row">
-              <input type="file" accept="image/*" className="input" style={{ flex: 1 }} onChange={handlePhotoFile} />
+              <input type="file" accept="image/*" className="input" style={{ flex: 1 }} onChange={actions.bind("change-order-photo", "Could not read the change-order photo.", handlePhotoFile)} />
               <button type="button" className="btn btn-secondary" onClick={() => setPhotoUrl(createSamplePhotoDataUrl("CO Photo Proof", "#d97706"))}>
                 Quick Proof
               </button>
@@ -318,7 +320,7 @@ export function ChangeOrderShield({
                     type="button"
                     className="btn btn-success"
                     disabled={creditExceedsProjectTotal(co.priceDelta, creditCheckTotal)}
-                    onClick={() => onDecideChangeOrder(co.id, "approved", "Approved before extra work started")}
+                    onClick={actions.bind("decision-" + co.id, "Could not save the change-order decision.", () => onDecideChangeOrder(co.id, "approved", "Approved before extra work started"))}
                     data-testid={"approve-co-" + co.coNumber}
                   >
                     Approve Extra
@@ -326,7 +328,7 @@ export function ChangeOrderShield({
                   <button
                     type="button"
                     className="btn btn-danger"
-                    onClick={() => onDecideChangeOrder(co.id, "declined", "Declined — stay within original scope")}
+                    onClick={actions.bind("decision-" + co.id, "Could not save the change-order decision.", () => onDecideChangeOrder(co.id, "declined", "Declined — stay within original scope"))}
                     data-testid={"decline-co-" + co.coNumber}
                   >
                     Decline

@@ -2,6 +2,7 @@ import { chromium } from "playwright-core";
 import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { verifyWriteErrors } from "./write-errors.mjs";
 
 const PORT = Number(process.env.E2E_PORT || 8788);
 const BASE_URL = "http://127.0.0.1:" + PORT;
@@ -192,6 +193,11 @@ try {
   await page.getByTestId("confirm-milestone-btn").click();
   await page.waitForTimeout(300);
   await checkNoOverflow(page, "PegPay Shield & Direct Pay");
+
+  // Simulated failures run in a separate browser context so expected network errors
+  // do not affect the console-error assertions for the normal user flow.
+  console.log("Checking failed writes and retries...");
+  await verifyWriteErrors(browser, BASE_URL, process.env.E2E_WRITE_ERROR_SCREENSHOT);
 
   // 7. Polish: favicon + unknown-route 404 (non-legal pass: no legal pages or footer links)
   console.log("[7/8] Checking favicon & unknown-route 404...");

@@ -1,3 +1,4 @@
+import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { JobBundle, ProgressPhoto, PunchItem } from "../../shared/types.ts";
 import { generateEvidencePackPdf } from "../../shared/pdfGenerator.ts";
@@ -20,6 +21,7 @@ export function ProgressPunch({
   onSignOffPunch,
   onNotify,
 }: ProgressPunchProps) {
+  const actions = useActions();
   const { job, photos, punchItems } = bundle;
   const [stage, setStage] = useState<"before" | "during" | "after">("before");
   const [caption, setCaption] = useState("");
@@ -96,7 +98,7 @@ export function ProgressPunch({
         <button
           type="button"
           className="btn btn-pi"
-          onClick={handleExportEvidencePack}
+          onClick={actions.bind("export-evidence", "Could not export the evidence pack.", handleExportEvidencePack)}
           disabled={busy}
           data-testid="export-evidence-pdf-btn"
         >
@@ -105,7 +107,7 @@ export function ProgressPunch({
       </div>
 
       {/* Before / During / After Photo Log */}
-      <form className="card stack" onSubmit={handleAddPhoto}>
+      <form className="card stack" onSubmit={actions.submit("save-photo", "Could not save the progress photo.", handleAddPhoto)}>
         <div className="h2" style={{ margin: 0 }}>Job Progress Timeline (SHA-256 Photo Log)</div>
         <div className="grid-2" style={{ gridTemplateColumns: "1fr 1fr 1fr" }}>
           {(["before", "during", "after"] as const).map((st) => (
@@ -132,7 +134,7 @@ export function ProgressPunch({
         </div>
         <div className="field">
           <label htmlFor="photo-file">Attach Photo (or tap Save for timestamped proof)</label>
-          <input id="photo-file" type="file" accept="image/*" className="input" onChange={handleFile} />
+          <input id="photo-file" type="file" accept="image/*" className="input" onChange={actions.bind("progress-photo", "Could not read the photo.", handleFile)} />
         </div>
         <button type="submit" className="btn btn-primary btn-full" disabled={busy || !caption.trim()} data-testid="save-progress-photo-btn">
           Log Dated {stage.toUpperCase()} Photo
@@ -171,7 +173,7 @@ export function ProgressPunch({
           </span>
         </div>
 
-        <form className="row" onSubmit={handleAddPunch}>
+        <form className="row" onSubmit={actions.submit("save-punch", "Could not save the punch-list item.", handleAddPunch)}>
           <input
             className="input"
             style={{ flex: 1 }}
@@ -202,7 +204,7 @@ export function ProgressPunch({
                 <button
                   type="button"
                   className="btn btn-success"
-                  onClick={() => handleQuickSignOff(item)}
+                  onClick={actions.bind("signoff-" + item.id, "Could not sign off the punch-list item.", () => handleQuickSignOff(item))}
                   disabled={busy}
                   data-testid={"signoff-punch-" + idx}
                 >

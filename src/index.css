@@ -457,3 +457,23 @@ html, body {
   background: var(--border);
   margin: 6px 0;
 }
+
+.action-errors {
+  position: fixed;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 32px);
+  max-width: 448px;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
+.action-errors .alert {
+  overflow-wrap: anywhere;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.12);
+}
