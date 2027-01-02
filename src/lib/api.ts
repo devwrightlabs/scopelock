@@ -4,6 +4,7 @@ import type {
   ChangeOrder,
   ContractorLink,
   Job,
+  JobListItem,
   JobBundle,
   JobCategory,
   JobDomain,
@@ -136,7 +137,7 @@ export const api = {
     }
   },
 
-  listJobs: () => apiFetch<{ jobs: Job[] }>("/api/jobs"),
+  listJobs: () => apiFetch<{ jobs: JobListItem[] }>("/api/jobs"),
 
   createJob: (payload: {
     title: string;

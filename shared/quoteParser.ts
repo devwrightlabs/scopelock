@@ -524,7 +524,9 @@ export function parseQuoteText(rawText: string, category: JobCategory): ParsedQu
       timelineText = line.replace(/^(timeline|duration|schedule)\s*[:\-]\s*/i, "").trim();
     }
 
-    const moneyMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
+    const dollarMatch = line.match(/\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)/);
+    const plainMatch = /:\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{1,2})?|[0-9]+(?:\.[0-9]{1,2})?)\s*$/.exec(line);
+    const moneyMatch = dollarMatch || (plainMatch ? [plainMatch[1], plainMatch[1]] : null);
     if (moneyMatch) {
       const amount = Number(moneyMatch[1].replace(/,/g, ""));
       if (!Number.isFinite(amount) || amount <= 0) continue;

@@ -1,3 +1,4 @@
+import { StickyCta } from "./StickyCta.tsx";
 import { useActions } from "./Actions.tsx";
 import { useState } from "react";
 import type { ChangeOrder, ContractorLink, DriftAlert, Job, Quote, ScopeVersionRecord } from "../../shared/types.ts";
@@ -121,7 +122,7 @@ export function ChangeOrderShield({
         <div style={{ fontSize: 28, fontWeight: 800 }} data-testid="locked-project-total">
           {formatPiEstimate(totals.lockedTotal, piUsdRate)}
         </div>
-        <div className="row" style={{ gap: 12, fontSize: 12.5, color: "#cbd5e1" }}>
+        <div className="row" style={{ gap: 16, fontSize: 12.5, color: "#cbd5e1" }}>
           <span>Base: {formatPiEstimate(totals.baseTotal, piUsdRate)}</span>
           <span>Approved COs: {formatPiEstimate(totals.approvedDelta, piUsdRate, { signed: true })}</span>
           {totals.pendingDelta !== 0 && (
@@ -144,7 +145,7 @@ export function ChangeOrderShield({
               <span style={{ fontSize: 13 }}>{a.message}</span>
               {a.actionType === "draft_co" && (
                 <div>
-                  <button type="button" className="btn btn-primary" onClick={() => setShowDraft(true)}>
+                  <button type="button" className="btn-quiet" onClick={() => setShowDraft(true)}>
                     {a.actionLabel || "Send Change Order"}
                   </button>
                 </div>
@@ -170,7 +171,7 @@ export function ChangeOrderShield({
           />
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-secondary"
             onClick={actions.bind("create-contractor-link", "Could not create the contractor link.", () => onCreateLink(linkLabel))}
             data-testid="create-contractor-link-btn"
           >
@@ -192,7 +193,7 @@ export function ChangeOrderShield({
               </button>
               <button
                 type="button"
-                className="btn btn-primary"
+                className="btn btn-secondary"
                 onClick={() => onOpenSharePath(latestShareUrl)}
                 data-testid="open-contractor-portal-btn"
               >
@@ -203,9 +204,9 @@ export function ChangeOrderShield({
         )}
 
         {links.length > 0 && (
-          <div className="stack" style={{ gap: 6 }}>
+          <div className="stack" style={{ gap: 8 }}>
             {links.map((l) => (
-              <div key={l.id} className="row-between" style={{ padding: "6px 0", borderTop: "1px solid #e2e8f0" }}>
+              <div key={l.id} className="row-between" style={{ padding: "8px 0", borderTop: "1px solid #e2e8f0" }}>
                 <div>
                   <div style={{ fontSize: 13, fontWeight: 700 }}>
                     {l.contractorLabel} <span className="mono">({l.tokenPreview})</span>
@@ -243,7 +244,7 @@ export function ChangeOrderShield({
         </div>
 
         {showDraft && (
-          <form className="stack" style={{ background: "#f8fafc", padding: 12, borderRadius: 10 }} onSubmit={actions.submit("save-change-order", "Could not save the change order.", handleSubmitDraft)}>
+          <form id="change-order-form" className="stack" style={{ background: "#f8fafc", padding: 16, borderRadius: 10 }} onSubmit={actions.submit("save-change-order", "Could not save the change order.", handleSubmitDraft)}>
             <div className="field">
               <label htmlFor="co-desc">Extra Work Description</label>
               <input id="co-desc" className="input" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="e.g., Replace corroded shutoff manifold" />
@@ -254,9 +255,9 @@ export function ChangeOrderShield({
             </div>
             <div className="grid-2">
               <div className="field">
-                <label htmlFor="co-price">Price Delta (USD reference)</label>
+                <label htmlFor="co-price">Price Delta (reference amount)</label>
                 <input id="co-price" className="input" type="number" step="0.01" value={delta} onChange={(e) => setDelta(e.target.value)} placeholder="185" />
-                <div className="tiny">{delta.trim() ? "Est.: " + formatPiEstimate(Number(delta), piUsdRate, { signed: true, withEstimateTag: true }) : piEstimateRateNotice(piUsdRate)}</div>
+                <div className="tiny">{delta.trim() ? "Pi estimate at the live rate: " + formatPiEstimate(Number(delta), piUsdRate, { signed: true }) : "Shown as a Pi estimate at the live rate."}</div>
               </div>
               <div className="field">
                 <label htmlFor="co-time">Timeline Impact</label>
@@ -269,9 +270,7 @@ export function ChangeOrderShield({
                 Quick Proof
               </button>
             </div>
-            <button type="submit" className="btn btn-primary" disabled={busy}>
-              Save Change Order
-            </button>
+
           </form>
         )}
 
@@ -284,7 +283,7 @@ export function ChangeOrderShield({
             <div
               key={co.id}
               className="stack"
-              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 12 }}
+              style={{ border: "1px solid #e2e8f0", borderRadius: 12, padding: 16 }}
               data-testid={"co-card-" + co.coNumber}
             >
               <div className="row-between">
@@ -315,7 +314,7 @@ export function ChangeOrderShield({
                 </div>
               )}
               {co.status === "pending" ? (
-                <div className="grid-2" style={{ marginTop: 4 }}>
+                <div className="grid-2" style={{ marginTop: 8 }}>
                   <button
                     type="button"
                     className="btn btn-success"
@@ -343,6 +342,26 @@ export function ChangeOrderShield({
           ))
         )}
       </div>
+      <StickyCta>
+        {showDraft ? (
+          <button type="submit" form="change-order-form" className="btn btn-primary" disabled={busy} data-testid="sticky-save-change-order-btn">
+            Save Change Order
+          </button>
+        ) : latestShareUrl ? (
+          <button type="button" className="btn btn-primary" onClick={() => onOpenSharePath(latestShareUrl)} data-testid="sticky-open-contractor-portal-btn">
+            Open Contractor Portal
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={actions.bind("create-contractor-link", "Could not create the contractor link.", () => onCreateLink(linkLabel))}
+            data-testid="sticky-create-contractor-link-btn"
+          >
+            Create Contractor Link
+          </button>
+        )}
+      </StickyCta>
     </div>
   );
 }

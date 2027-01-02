@@ -134,7 +134,10 @@ export async function verifyWriteErrors(browser, baseUrl, screenshotPath) {
     await check("punch-signoff", /\/punch-list\/.+$/, () => page.getByTestId("signoff-punch-0").click());
 
     await page.getByTestId("tab-pegpay").click();
-    await check("unlock", /^\/api\/pegpay\/unlock$/, () => page.getByTestId("unlock-project_shield-btn").click());
+    await check("unlock", /^\/api\/pegpay\/unlock$/, async () => {
+      await page.getByTestId("unlock-project_shield-btn").click();
+      await page.getByTestId("payment-pay-btn").click();
+    });
     await check("create-milestone", /\/milestones$/, () => page.getByTestId("create-milestone-btn").click());
     await check("confirm-milestone", /\/milestones\/.+\/confirm$/, () => page.getByTestId("confirm-milestone-btn").first().click());
 
