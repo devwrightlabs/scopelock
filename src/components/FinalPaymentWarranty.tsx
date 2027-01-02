@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { JobBundle } from "../../shared/types.ts";
+import { localStore } from "../lib/storage.ts";
 import { formatPiEstimate } from "../../shared/currencyDisplay.ts";
 import {
   isValidIsoDate,
@@ -35,7 +36,7 @@ export function FinalPaymentWarranty({
 
   useEffect(() => {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = localStore.getItem(key);
       if (raw) {
         const parsed = parseWarrantyRecord(JSON.parse(raw));
         if (parsed) {
@@ -62,9 +63,7 @@ export function FinalPaymentWarranty({
 
   function persist(next: WarrantyRecord) {
     setRecord(next);
-    try {
-      localStorage.setItem(key, JSON.stringify(next));
-    } catch {
+    if (!localStore.setItem(key, JSON.stringify(next))) {
       setError("Could not save the warranty on this device.");
     }
   }

@@ -1,3 +1,4 @@
+import { localStore } from "./storage.ts";
 import type {
   ChangeOrder,
   ContractorLink,
@@ -13,15 +14,12 @@ import type {
   User,
 } from "../../shared/types.ts";
 
-let sessionToken: string | null =
-  typeof window !== "undefined" ? window.localStorage.getItem("scopelock_token") : null;
+let sessionToken: string | null = localStore.getItem("scopelock_token");
 
 export function setSessionToken(token: string | null): void {
   sessionToken = token;
-  if (typeof window !== "undefined") {
-    if (token) window.localStorage.setItem("scopelock_token", token);
-    else window.localStorage.removeItem("scopelock_token");
-  }
+  if (token) localStore.setItem("scopelock_token", token);
+  else localStore.removeItem("scopelock_token");
 }
 
 async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
