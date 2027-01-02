@@ -9,6 +9,7 @@ import {
 import type {
   ChangeOrder,
   Job,
+  JobListItem,
   JobCategory,
   JobDomain,
   Milestone,
@@ -504,7 +505,14 @@ async function routeApiRequest(
   // Jobs list & create
   if (path === "/api/jobs" && method === "GET") {
     const jobs = await repo.listJobs(user.id);
-    return json({ jobs });
+    const items: JobListItem[] = await Promise.all(
+      jobs.map(async (job) => {
+        const quotes = await repo.listQuotes(job.id);
+        const priced = quotes.find((q) => q.id === job.winningQuoteId) ?? quotes[0];
+        return { ...job, priceUsd: priced ? priced.totalAmount : null };
+      })
+    );
+    return json({ jobs: items });
   }
 
   if (path === "/api/jobs" && method === "POST") {
