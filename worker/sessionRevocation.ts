@@ -29,13 +29,72 @@ export async function revocationKey(token: string, jti: string | null): Promise<
   return "revoked:" + (jti ? jti : "legacy-" + (await sha256Hex(token)));
 }
 
+const ACTIVE_CACHE_SECONDS = 60;
+
+interface SessionCache {
+  match(request: string): Promise<Response | undefined>;
+  put(request: string, response: Response): Promise<void>;
+  delete(request: string): Promise<boolean>;
+}
+
+function defaultCache(): SessionCache {
+  return (caches as unknown as { default: SessionCache }).default;
+}
+
+// A fixed internal URL keeps the same session key across all hostnames.
+function cacheKey(key: string): string {
+  return "https://scopelock-session-cache.invalid/" + encodeURIComponent(key);
+}
+
+// Only checks in progress are tracked; no promises are shared between requests.
+interface ActiveCheck {
+  invalidated: boolean;
+}
+const activeChecks = new Map<string, Set<ActiveCheck>>();
+
 export async function isSessionRevoked(env: RevocationEnv, token: string, jti: string | null): Promise<boolean> {
   const kv = requireDenylist(env);
   const key = await revocationKey(token, jti);
+  const cache = defaultCache();
+  const url = cacheKey(key);
   try {
-    return (await kv.get(key)) !== null;
+    const cached = await cache.match(url);
+    if (cached) {
+      const expiresAt = Number(await cached.text());
+      if (Number.isFinite(expiresAt) && expiresAt > Date.now()) return false;
+      await cache.delete(url);
+    }
+  } catch {
+    // If the cache cannot be read, check the authoritative KV denylist.
+  }
+
+  const check: ActiveCheck = { invalidated: false };
+  const checks = activeChecks.get(key) ?? new Set<ActiveCheck>();
+  checks.add(check);
+  activeChecks.set(key, checks);
+  try {
+    const checkedAt = Date.now();
+    if ((await kv.get(key)) !== null) return true;
+    if (check.invalidated) return (await kv.get(key)) !== null;
+    try {
+      await cache.put(
+        url,
+        new Response(String(checkedAt + ACTIVE_CACHE_SECONDS * 1000), {
+          headers: { "Cache-Control": "public, max-age=" + ACTIVE_CACHE_SECONDS },
+        }),
+      );
+      if (check.invalidated) await cache.delete(url);
+    } catch {
+      // The KV result is still authoritative for this request.
+      if (check.invalidated) throw new SessionRevocationUnavailable();
+    }
+    if (check.invalidated) return (await kv.get(key)) !== null;
+    return false;
   } catch {
     throw new SessionRevocationUnavailable();
+  } finally {
+    checks.delete(check);
+    if (checks.size === 0) activeChecks.delete(key);
   }
 }
 
@@ -66,10 +125,15 @@ export async function revokeRequestSessions(request: Request, env: RevocationEnv
       const kv = requireDenylist(env);
       const key = await revocationKey(token, session.jti);
       try {
-        if ((await kv.get(key)) !== null) return;
-        const remainingSeconds = Math.ceil((session.exp - Date.now()) / 1000);
-        if (remainingSeconds <= 0) return;
-        await kv.put(key, "1", { expirationTtl: Math.max(MIN_KV_TTL_SECONDS, remainingSeconds) });
+        if ((await kv.get(key)) === null) {
+          const remainingSeconds = Math.ceil((session.exp - Date.now()) / 1000);
+          if (remainingSeconds > 0) {
+            await kv.put(key, "1", { expirationTtl: Math.max(MIN_KV_TTL_SECONDS, remainingSeconds) });
+          }
+        }
+        // Also delete on a retry, in case the KV write succeeded but cache deletion failed.
+        for (const check of activeChecks.get(key) ?? []) check.invalidated = true;
+        await defaultCache().delete(cacheKey(key));
       } catch {
         throw new SessionRevocationUnavailable();
       }

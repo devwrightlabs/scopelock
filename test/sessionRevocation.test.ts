@@ -7,6 +7,8 @@ import { MemoryScopeLockRepo } from "../worker/db.ts";
 import type { WorkerEnv } from "../worker/routes.ts";
 import { sha256Hex } from "../worker/shield.ts";
 import { memoryDenylist } from "./helpers/sessionDenylist.ts";
+import { cachedSessions, memoryCache } from "./helpers/sessionCache.ts";
+import { build } from "esbuild";
 
 const SECRET = "test-secret";
 
@@ -195,6 +197,161 @@ describe("Server-side session revocation", () => {
       expect(list.keys[0].name).toBe("revoked:" + payload(token).jti);
       const expiration = list.keys[0].expiration ?? 0;
       expect(Math.abs(expiration - Math.ceil(payload(token).exp / 1000))).toBeLessThanOrEqual(2);
+    } finally {
+      await mf.dispose();
+    }
+  });
+
+  it("reads KV exactly once for 10 requests in one session and refreshes after 60 seconds", async () => {
+    const s = await setup();
+    const token = await s.login();
+    const reads = vi.spyOn(s.kv, "get");
+    const now = Date.now();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(now);
+
+    for (let i = 0; i < 10; i++) {
+      const res = i % 2 === 0 ? await s.jobs(token) : await s.cookieJobs(token);
+      expect(res.status).toBe(200);
+    }
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(cachedSessions.size).toBe(1);
+    const [cacheUrl, cached] = [...cachedSessions.entries()][0];
+    expect(cacheUrl).not.toContain(token);
+    expect(cached.headers.get("Cache-Control")).toBe("public, max-age=60");
+
+    const other = await s.login();
+    expect((await s.jobs(other)).status).toBe(200);
+    expect(reads).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(now + 59_999);
+    expect((await s.jobs(token)).status).toBe(200);
+    expect(reads).toHaveBeenCalledTimes(2);
+
+    vi.setSystemTime(now + 60_000);
+    expect((await s.jobs(token)).status).toBe(200);
+    expect((await s.jobs(token)).status).toBe(200);
+    expect(reads).toHaveBeenCalledTimes(3);
+  });
+
+  it("writes to KV before deleting the cached session on logout", async () => {
+    const s = await setup();
+    const token = await s.login();
+    const other = await s.login();
+    expect((await s.jobs(token)).status).toBe(200);
+    expect((await s.jobs(other)).status).toBe(200);
+
+    const writtenBeforeDelete: boolean[] = [];
+    const remove = vi.spyOn(memoryCache, "delete");
+    remove.mockImplementation(async (request) => {
+      writtenBeforeDelete.push(s.kv.entries.has("revoked:" + payload(token).jti));
+      const key = typeof request === "string" ? request : request instanceof URL ? request.href : request.url;
+      return cachedSessions.delete(key);
+    });
+    try {
+      const logout = await s.call("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      });
+      expect(logout.status).toBe(200);
+      expect(writtenBeforeDelete).toEqual([true]);
+      expect(cachedSessions.size).toBe(1);
+      expect((await s.jobs(token)).status).toBe(401);
+      expect((await s.jobs(other)).status).toBe(200);
+      expect(cachedSessions.size).toBe(1);
+    } finally {
+      remove.mockRestore();
+    }
+  });
+
+  it("allows logout to retry if deleting the cached session fails", async () => {
+    const s = await setup();
+    const token = await s.login();
+    const headers = { Authorization: "Bearer " + token };
+    expect((await s.jobs(token)).status).toBe(200);
+    const remove = vi.spyOn(memoryCache, "delete").mockRejectedValueOnce(new Error("cache failed"));
+    try {
+      expect((await s.call("/api/auth/logout", { method: "POST", headers })).status).toBe(503);
+    } finally {
+      remove.mockRestore();
+    }
+    expect((await s.call("/api/auth/logout", { method: "POST", headers })).status).toBe(200);
+    expect(cachedSessions.size).toBe(0);
+    expect((await s.jobs(token)).status).toBe(401);
+  });
+
+  it("does not cache an active result when logout overlaps the KV read", async () => {
+    const s = await setup();
+    const token = await s.login();
+    const original = s.kv.get.bind(s.kv);
+    let release!: () => void;
+    let started!: () => void;
+    const waiting = new Promise<void>((resolve) => { started = resolve; });
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const read = vi.spyOn(s.kv, "get").mockImplementationOnce(async (key) => {
+      const value = await original(key);
+      started();
+      await gate;
+      return value;
+    });
+    try {
+      const pending = s.jobs(token);
+      await waiting;
+      expect((await s.call("/api/auth/logout", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      })).status).toBe(200);
+      release();
+      expect((await pending).status).toBe(401);
+      expect(cachedSessions.size).toBe(0);
+    } finally {
+      release();
+      read.mockRestore();
+    }
+  });
+
+  it("uses caches.default in the Cloudflare Workers runtime", async () => {
+    const bundle = await build({
+      stdin: {
+        contents: [
+          'import { isSessionRevoked, revokeRequestSessions } from "./worker/sessionRevocation.ts";',
+          'import { verifySessionToken } from "./worker/auth.ts";',
+          "export default { async fetch(request, env) {",
+          '  if (new URL(request.url).pathname === "/logout") {',
+          "    await revokeRequestSessions(request, env, env.SESSION_SECRET);",
+          "    return Response.json({ ok: true });",
+          "  }",
+          '  const token = request.headers.get("Authorization").slice(7);',
+          "  const session = await verifySessionToken(token, env.SESSION_SECRET);",
+          "  return Response.json({ revoked: await isSessionRevoked(env, token, session.jti) });",
+          "} };",
+        ].join("\n"),
+        resolveDir: process.cwd(),
+        loader: "ts",
+      },
+      bundle: true,
+      write: false,
+      format: "esm",
+      platform: "browser",
+    });
+    const mf = new Miniflare(convertV4MiniflareOptions({
+      modules: true,
+      script: bundle.outputFiles[0].text,
+      kvNamespaces: ["SESSION_DENYLIST"],
+      bindings: { SESSION_SECRET: SECRET },
+      compatibilityDate: "2025-04-01",
+    }));
+    try {
+      const token = await createSessionToken({ id: "u1", piUid: "p1", username: "pioneer" }, SECRET);
+      const headers = { Authorization: "Bearer " + token };
+      const kv = await mf.getKVNamespace("SESSION_DENYLIST");
+      const check = async () => (await (await mf.dispatchFetch("https://scopelock.test/", { headers })).json()) as { revoked: boolean };
+      expect((await check()).revoked).toBe(false);
+      await kv.put("revoked:" + payload(token).jti, "1");
+      // The previous "not revoked" result is still cached.
+      expect((await check()).revoked).toBe(false);
+      expect((await mf.dispatchFetch("https://scopelock.test/logout", { method: "POST", headers })).status).toBe(200);
+      expect((await check()).revoked).toBe(true);
     } finally {
       await mf.dispose();
     }
