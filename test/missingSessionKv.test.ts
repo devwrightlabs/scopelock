@@ -68,7 +68,7 @@ describe("Sessions without a KV binding", () => {
     expect(logout.status).toBe(200);
   });
 
-    it("no binding and no flag fails closed with 503", async () => {
+  it("no binding and no flag fails closed with 503", async () => {
     expect(process.env.SESSION_REVOCATION).toBe("off");
     const repo = new MemoryScopeLockRepo();
     const user = await repo.upsertUser("pi_uid_42", "pioneer_real");
