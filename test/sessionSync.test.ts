@@ -1,3 +1,4 @@
+import { memoryDenylist } from "./helpers/sessionDenylist.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleFetch } from "../worker/app.ts";
 import { buildSessionCookie } from "../worker/auth.ts";
@@ -95,7 +96,7 @@ describe("Server logout cookie", () => {
     ["http://127.0.0.1:8788", "samesite=lax", null],
   ])("expires the session cookie on %s with the sign-in attributes", async (origin, sameSite, secure) => {
     const repo = new MemoryScopeLockRepo();
-    const env: WorkerEnv = { ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
+    const env: WorkerEnv = { SESSION_DENYLIST: memoryDenylist(), ALLOW_LOCAL_SANDBOX_AUTH: "true", SESSION_SECRET: "test-secret" };
     const login = await handleFetch(
       new Request(origin + "/api/auth/demo", { method: "POST", body: JSON.stringify({}) }),
       env,

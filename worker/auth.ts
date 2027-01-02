@@ -39,6 +39,7 @@ export async function createSessionToken(user: { id: string; piUid: string; user
     sub: user.id,
     piUid: user.piUid,
     username: user.username,
+    jti: crypto.randomUUID(),
     exp: Date.now() + 1000 * 60 * 60 * 24 * 7,
   };
   const payload = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payloadObj)));
@@ -49,7 +50,7 @@ export async function createSessionToken(user: { id: string; piUid: string; user
 export async function verifySessionToken(
   token: string,
   secret: string
-): Promise<{ userId: string; piUid: string; username: string } | null> {
+): Promise<{ userId: string; piUid: string; username: string; jti: string | null; exp: number } | null> {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -61,12 +62,16 @@ export async function verifySessionToken(
       piUid?: string;
       username?: string;
       exp?: number;
+      jti?: unknown;
     };
     if (!decoded.sub || !decoded.exp || decoded.exp < Date.now()) return null;
+    if (decoded.jti !== undefined && (typeof decoded.jti !== "string" || !decoded.jti)) return null;
     return {
       userId: decoded.sub,
       piUid: decoded.piUid || "",
       username: decoded.username || "",
+      jti: decoded.jti ?? null,
+      exp: decoded.exp,
     };
   } catch {
     return null;

@@ -1,4 +1,11 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import {
+  isSessionRevoked,
+  requireDenylist,
+  revokeRequestSessions,
+  SessionRevocationUnavailable,
+  type RevocationEnv,
+} from "./sessionRevocation.ts";
 import type {
   ChangeOrder,
   Job,
@@ -30,7 +37,6 @@ import {
   sessionSecret,
   verifyPiAccessToken,
   verifySessionToken,
-  type AuthEnv,
 } from "./auth.ts";
 import type { ScopeLockRepo } from "./db.ts";
 import { checkRateLimit, generateId, generateSecureToken, sha256Hex } from "./shield.ts";
@@ -41,7 +47,7 @@ import {
   currentProjectTotal,
 } from "../shared/changeRequestComparison.ts";
 
-export interface WorkerEnv extends AuthEnv {
+export interface WorkerEnv extends RevocationEnv {
   DB?: D1Database;
   ASSETS?: { fetch: (req: Request) => Promise<Response> };
   PI_MODE?: string;
@@ -214,10 +220,27 @@ async function requireAuth(request: Request, env: WorkerEnv, repo: ScopeLockRepo
   if (!token) return null;
   const session = await verifySessionToken(token, sessionSecret(env));
   if (!session) return null;
+  if (await isSessionRevoked(env, token, session.jti)) return null;
   return repo.getUserById(session.userId);
 }
 
 export async function handleApiRequest(
+  request: Request,
+  env: WorkerEnv,
+  repo: ScopeLockRepo,
+  fetcher: typeof fetch = fetch
+): Promise<Response> {
+  try {
+    return await routeApiRequest(request, env, repo, fetcher);
+  } catch (error) {
+    if (error instanceof SessionRevocationUnavailable) {
+      return json({ error: error.message, code: "session_verification_unavailable" }, 503);
+    }
+    throw error;
+  }
+}
+
+async function routeApiRequest(
   request: Request,
   env: WorkerEnv,
   repo: ScopeLockRepo,
@@ -256,6 +279,7 @@ export async function handleApiRequest(
 
   // Auth: Pi Sign-in (/v2/me server-side verification)
   if (path === "/api/auth/pi" && method === "POST") {
+    requireDenylist(env);
     const body = await readJson<{ accessToken?: string }>(request);
     if (!body?.accessToken) {
       return json({ error: "Pi sign-in requires accessToken." }, 400);
@@ -275,6 +299,7 @@ export async function handleApiRequest(
     if (env.ALLOW_LOCAL_SANDBOX_AUTH !== "true") {
       return json({ error: "Sandbox demo sign-in is disabled in production." }, 403);
     }
+    requireDenylist(env);
     const body = await readJson<{ username?: string }>(request);
     const uname = (body?.username || "pioneer_homeowner").replace(/[^a-zA-Z0-9_]/g, "").slice(0, 24) || "pioneer_homeowner";
     const user = await repo.upsertUser("sandbox_uid_" + uname, uname);
@@ -289,6 +314,8 @@ export async function handleApiRequest(
   }
 
   if (path === "/api/auth/logout" && method === "POST") {
+    // If revocation fails, keep the cookies so the client can retry signing out.
+    await revokeRequestSessions(request, env, sessionSecret(env));
     return sessionCookieResponse({ ok: true }, request.url, clearSessionCookie(request.url));
   }
 
